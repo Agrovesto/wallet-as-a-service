@@ -14,7 +14,12 @@ public class HealthCheckResponseWriterTests
         context.Response.Body = new MemoryStream();
         var entries = new Dictionary<string, HealthReportEntry>
         {
-            ["database"] = new(HealthStatus.Healthy, "Database is reachable", TimeSpan.FromMilliseconds(12))
+            ["database"] = new(
+                HealthStatus.Healthy,
+                "Database is reachable",
+                TimeSpan.FromMilliseconds(12),
+                exception: null,
+                data: null)
         };
         var report = new HealthReport(entries, TimeSpan.FromMilliseconds(12));
 

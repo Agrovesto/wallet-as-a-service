@@ -1,5 +1,6 @@
 ﻿using System.Net;
 using System.Text.Json;
+using Agrovesto.Backend.API.Extensions;
 using Agrovesto.Backend.API.HealthChecks;
 ﻿using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -22,7 +23,7 @@ public class HealthEndpointTests
         var response = await client.GetAsync("/health/live");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        await using var document = await ReadJsonAsync(response);
+        using var document = await ReadJsonAsync(response);
         Assert.Equal("Healthy", document.RootElement.GetProperty("status").GetString());
         Assert.DoesNotContain(
             document.RootElement.GetProperty("checks").EnumerateArray(),
@@ -41,7 +42,7 @@ public class HealthEndpointTests
         var response = await client.GetAsync("/health/ready");
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        await using var document = await ReadJsonAsync(response);
+        using var document = await ReadJsonAsync(response);
         Assert.Equal("Unhealthy", document.RootElement.GetProperty("status").GetString());
         Assert.Contains(
             document.RootElement.GetProperty("checks").EnumerateArray(),
@@ -57,7 +58,7 @@ public class HealthEndpointTests
         var response = await client.GetAsync("/health/uptime");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        await using var document = await ReadJsonAsync(response);
+        using var document = await ReadJsonAsync(response);
         Assert.Equal("test-service", document.RootElement.GetProperty("service").GetString());
         Assert.True(document.RootElement.GetProperty("uptimeSeconds").GetDouble() >= 0);
         Assert.NotEqual(default, document.RootElement.GetProperty("startedAt").GetDateTimeOffset());
@@ -72,7 +73,7 @@ public class HealthEndpointTests
         var response = await client.GetAsync("/health");
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        await using var document = await ReadJsonAsync(response);
+        using var document = await ReadJsonAsync(response);
         var names = document.RootElement.GetProperty("checks").EnumerateArray()
             .Select(check => check.GetProperty("name").GetString())
             .ToArray();

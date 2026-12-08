@@ -16,7 +16,10 @@ public class LivenessHealthCheckTests
             HealthStatus.Unhealthy,
             null,
             TimeSpan.Zero);
-        var result = await check.CheckHealthAsync(new HealthCheckContext(registration));
+        var result = await check.CheckHealthAsync(new HealthCheckContext
+        {
+            Registration = registration
+        });
 
         Assert.Equal(HealthStatus.Healthy, result.Status);
         Assert.Contains("process is running", result.Description);
