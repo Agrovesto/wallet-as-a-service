@@ -1,4 +1,4 @@
-﻿using Agrovesto.Backend.Core;
+using Agrovesto.Backend.Core;
 using Agrovesto.Backend.Core.Models.Businesses.Wallets;
 using Agrovesto.Backend.Core.Models.Common;
 using Agrovesto.Backend.Core.Models.Common.WalletServiceRequest.MomoRequest;
@@ -115,8 +115,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
             {
                 var @params = await RetrieveParams(parameters, env);
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[WalletCreate] env={env} clientId={@params.ClientId} schemeId={@params.SchemeId} baseUrl={@params.BaseUrl}");
+                _log.LogDebug("Creating Etransact wallet for environment {Environment}", env);
 
                 var request = new
                 {
@@ -139,8 +138,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
 
                 var hashKey = GenerateHashKey(@params.ClientSecret, payloadJson);
 
-                System.Diagnostics.Debug.WriteLine($"[WalletCreate] payloadJson={payloadJson}");
-                System.Diagnostics.Debug.WriteLine($"[WalletCreate] hashKey={hashKey}");
+                _log.LogDebug("Etransact wallet creation payload prepared for environment {Environment}", env);
 
                 using var client = new HttpClient
                 {
@@ -155,8 +153,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
 
                 var responseContent = await response.Content.ReadAsStringAsync();
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[WalletCreate] status={(int)response.StatusCode} body={responseContent}");
+                _log.LogDebug("Etransact wallet creation returned HTTP {StatusCode}", (int)response.StatusCode);
 
                 var etransactResponse = JsonSerializer.Deserialize<EtransactAccountCreationResponse>(
                     responseContent,
@@ -217,8 +214,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
 
                 var hashKey = GenerateHashKey(@params.ClientSecret, string.Empty);
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[WalletDetails] walletNumber={walletNumber} hashKey={hashKey}");
+                _log.LogDebug("Retrieving Etransact wallet details");
 
                 using var client = new HttpClient
                 {
@@ -231,8 +227,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
 
                 var responseContent = await httpResponse.Content.ReadAsStringAsync();
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[WalletDetails] status={(int)httpResponse.StatusCode} body={responseContent}");
+                _log.LogDebug("Etransact wallet details returned HTTP {StatusCode}", (int)httpResponse.StatusCode);
 
                 if (httpResponse.StatusCode == System.Net.HttpStatusCode.NotFound)
                 {
@@ -302,7 +297,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 var payloadJson = JsonSerializer.Serialize(request, jsonOptions);
                 var hashKey = GenerateHashKey(@params.ClientSecret, payloadJson);
 
-                System.Diagnostics.Debug.WriteLine($"[NameEnquiry] payloadJson={payloadJson} hashKey={hashKey}");
+                _log.LogDebug("Preparing Etransact name enquiry request");
 
                 using var client = new HttpClient { BaseAddress = new Uri(@params.BaseUrl) };
                 ExtractDefaultHeader(hashKey, @params.ClientId, client);
@@ -311,8 +306,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 var httpResponse = await client.PostAsync("/v1/wallets/name-enquiry", content);
                 var responseContent = await httpResponse.Content.ReadAsStringAsync();
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[NameEnquiry] status={(int)httpResponse.StatusCode} body={responseContent}");
+                _log.LogDebug("Etransact name enquiry returned HTTP {StatusCode}", (int)httpResponse.StatusCode);
 
                 var etransactResponse = JsonSerializer.Deserialize<NameEnquiryEtransactResponse>(
                     responseContent,
@@ -369,7 +363,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 var payloadJson = JsonSerializer.Serialize(request, jsonOptions);
                 var hashKey = GenerateHashKey(@params.ClientSecret, payloadJson);
 
-                System.Diagnostics.Debug.WriteLine($"[BalanceEnquiry] payloadJson={payloadJson} hashKey={hashKey}");
+                _log.LogDebug("Preparing Etransact balance enquiry request");
 
                 using var client = new HttpClient { BaseAddress = new Uri(@params.BaseUrl) };
                 ExtractDefaultHeader(hashKey, @params.ClientId, client);
@@ -378,8 +372,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 var httpResponse = await client.PostAsync("/v1/wallets/balance-enquiry", content);
                 var responseContent = await httpResponse.Content.ReadAsStringAsync();
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[BalanceEnquiry] status={(int)httpResponse.StatusCode} body={responseContent}");
+                _log.LogDebug("Etransact balance enquiry returned HTTP {StatusCode}", (int)httpResponse.StatusCode);
 
                 var etransactResponse = JsonSerializer.Deserialize<BalanceEnquiryEtransactResponse>(
                     responseContent,
@@ -452,8 +445,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
 
                 var hashKey = GenerateHashKey(@params.ClientSecret, payloadJson, model.CustomerMac);
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[DebitWallet] transactionReference={model.TransactionReference} payloadJson={payloadJson} hashKey={hashKey}");
+                _log.LogDebug("Preparing Etransact wallet debit for reference {TransactionReference}", model.TransactionReference);
 
                 using var client = new HttpClient { BaseAddress = new Uri(@params.BaseUrl) };
                 ExtractDefaultHeader(hashKey, @params.ClientId, client);
@@ -462,8 +454,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 var httpResponse = await client.PostAsync("/v1/wallets/debit-wallet", content);
                 var responseContent = await httpResponse.Content.ReadAsStringAsync();
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[DebitWallet] status={(int)httpResponse.StatusCode} body={responseContent}");
+                _log.LogDebug("Etransact wallet debit returned HTTP {StatusCode}", (int)httpResponse.StatusCode);
 
                 var etransactResponse = JsonSerializer.Deserialize<TransactionOperationEtransactResponse>(
                     responseContent,
@@ -521,8 +512,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 var payloadJson = JsonSerializer.Serialize(request, jsonOptions);
                 var hashKey = GenerateHashKey(@params.ClientSecret, payloadJson);
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[TransactionStatus] payloadJson={payloadJson} hashKey={hashKey}");
+                _log.LogDebug("Preparing Etransact transaction status request");
 
                 using var client = new HttpClient { BaseAddress = new Uri(@params.BaseUrl) };
                 ExtractDefaultHeader(hashKey, @params.ClientId, client);
@@ -531,8 +521,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 var httpResponse = await client.PostAsync("/v1/transactions/status", content);
                 var responseContent = await httpResponse.Content.ReadAsStringAsync();
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[TransactionStatus] status={(int)httpResponse.StatusCode} body={responseContent}");
+                _log.LogDebug("Etransact transaction status returned HTTP {StatusCode}", (int)httpResponse.StatusCode);
 
                 var etransactResponse = JsonSerializer.Deserialize<TransactionOperationEtransactResponse>(
                     responseContent,
@@ -586,8 +575,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 var payloadJson = JsonSerializer.Serialize(request, jsonOptions);
                 var hashKey = GenerateHashKey(@params.ClientSecret, payloadJson);
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[ReverseTransaction] payloadJson={payloadJson} hashKey={hashKey}");
+                _log.LogDebug("Preparing Etransact transaction reversal request");
 
                 using var client = new HttpClient { BaseAddress = new Uri(@params.BaseUrl) };
                 ExtractDefaultHeader(hashKey, @params.ClientId, client);
@@ -597,8 +585,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 var httpResponse = await client.PostAsync("/v1/transactions/reverse", content);
                 var responseContent = await httpResponse.Content.ReadAsStringAsync();
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[ReverseTransaction] status={(int)httpResponse.StatusCode} body={responseContent}");
+                _log.LogDebug("Etransact transaction reversal returned HTTP {StatusCode}", (int)httpResponse.StatusCode);
 
                 var etransactResponse = JsonSerializer.Deserialize<TransactionOperationEtransactResponse>(
                     responseContent,
@@ -648,8 +635,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 (string.IsNullOrWhiteSpace(request.WalletName) ? "" : $" ({request.WalletName})") +
                 ". The wallet will be credited automatically once the transfer is received.";
 
-            System.Diagnostics.Debug.WriteLine(
-                $"[InitiateWalletTopUp] reference={request.TransactionReference} walletNumber={request.WalletNumber} amount={request.Amount}");
+            _log.LogDebug("Initiating Etransact wallet top-up for reference {TransactionReference}", request.TransactionReference);
 
             var result = new PaymentResponse
             {
@@ -734,8 +720,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
 
                 var payloadJson = JsonSerializer.Serialize(payload, jsonOptions);
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[InitiateWalletTransfer] reference={request.Reference} payloadJson={payloadJson}");
+                _log.LogDebug("Preparing Etransact wallet transfer for reference {Reference}", request.Reference);
 
                 var fundTransferUri = new Uri(
                     new Uri(@params.FundTransferBaseUrl.TrimEnd('/') + "/"), "fund-transfer");
@@ -748,8 +733,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 var httpResponse = await client.PostAsync(fundTransferUri, content);
                 var responseContent = await httpResponse.Content.ReadAsStringAsync();
 
-                System.Diagnostics.Debug.WriteLine(
-                    $"[InitiateWalletTransfer] status={(int)httpResponse.StatusCode} body={responseContent}");
+                _log.LogDebug("Etransact wallet transfer returned HTTP {StatusCode}", (int)httpResponse.StatusCode);
 
                 FundTransferEtransactResponse? transferResponse;
 

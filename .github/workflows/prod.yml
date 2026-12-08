@@ -1,0 +1,296 @@
+name: Production CI/CD
+
+on:
+  pull_request:
+    branches: [prod]
+  push:
+    branches: [prod]
+  workflow_dispatch:
+    inputs:
+      task_definition_arn:
+        description: ECS task definition ARN to restore during rollback.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: prod-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+  SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'nomaos-wallet-api' }}
+  ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+  ECS_SERVICE: ${{ vars.ECS_SERVICE }}
+  ECS_WALLET_CONTAINER_NAME: ${{ vars.ECS_WALLET_CONTAINER_NAME || 'nomaos-wallet-api' }}
+
+jobs:
+  metadata:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.metadata.outputs.sha }}
+      short_sha: ${{ steps.metadata.outputs.short_sha }}
+      branch: ${{ steps.metadata.outputs.branch }}
+      ref: ${{ steps.metadata.outputs.ref }}
+      commit_author: ${{ steps.metadata.outputs.commit_author }}
+      commit_timestamp: ${{ steps.metadata.outputs.commit_timestamp }}
+      commit_subject: ${{ steps.metadata.outputs.commit_subject }}
+      build_number: ${{ steps.metadata.outputs.build_number }}
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Collect Git metadata
+        id: metadata
+        uses: ./.github/actions/git-metadata
+
+  quality:
+    needs: metadata
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.425
+
+      - name: Restore dependencies
+        run: dotnet restore Nomaos.Wallet.sln
+
+      - name: Run unit tests and collect coverage
+        run: >-
+          dotnet test tests/Agrovesto.Backend.UnitTests/Agrovesto.Backend.UnitTests.csproj
+          --no-restore
+          --configuration Release
+          --logger "trx;LogFileName=unit-tests.trx"
+          --results-directory tests/Agrovesto.Backend.UnitTests/TestResults
+          /p:CoverletOutputFormat=opencover
+          /p:CoverletOutput=tests/Agrovesto.Backend.UnitTests/TestResults/coverage.opencover.xml
+
+      - name: Upload test and coverage results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-test-results
+          path: tests/Agrovesto.Backend.UnitTests/TestResults/
+          retention-days: 14
+
+      - name: Run SonarQube analysis
+        if: env.SONAR_TOKEN != '' && env.SONAR_HOST_URL != '' && env.SONAR_PROJECT_KEY != ''
+        run: |
+          dotnet tool install --global dotnet-sonarscanner
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          dotnet sonarscanner begin \
+            /k:"$SONAR_PROJECT_KEY" \
+            /d:sonar.host.url="$SONAR_HOST_URL" \
+            /d:sonar.token="$SONAR_TOKEN" \
+            /d:sonar.scm.revision="${{ needs.metadata.outputs.sha }}" \
+            /d:sonar.cs.opencover.reportsPaths="tests/Agrovesto.Backend.UnitTests/TestResults/coverage.opencover.xml"
+          dotnet build Nomaos.Wallet.sln --configuration Release --no-restore
+          dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"
+
+      - name: Enforce SonarQube quality gate
+        if: env.SONAR_TOKEN != '' && env.SONAR_HOST_URL != '' && env.SONAR_PROJECT_KEY != ''
+        uses: SonarSource/sonarqube-quality-gate-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ env.SONAR_HOST_URL }}
+
+  dependency-scan:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Trivy dependency scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          format: sarif
+          output: trivy-dependency.sarif
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+
+      - name: Upload Trivy dependency SARIF
+        if: always() && hashFiles('trivy-dependency.sarif') != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-dependency.sarif
+          category: trivy-dependency
+
+  build:
+    needs: [metadata, quality, dependency-scan]
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      wallet_image: ${{ steps.push.outputs.wallet_image }}
+    env:
+      GIT_SHA: ${{ needs.metadata.outputs.sha }}
+      IMAGE_VERSION: ${{ needs.metadata.outputs.version }}
+      BUILD_DATE: ${{ needs.metadata.outputs.commit_timestamp }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build wallet API image
+        id: build-wallet
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: nomaos-wallet:ci-${{ env.GIT_SHA }}
+          build-args: |
+            BUILD_VERSION=${{ env.IMAGE_VERSION }}
+            COMMIT_SHA=${{ env.GIT_SHA }}
+            BUILT_AT=${{ env.BUILD_DATE }}
+
+      - name: Trivy wallet API image scan
+        if: always() && steps.build-wallet.outcome == 'success'
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: image
+          image-ref: nomaos-wallet:ci-${{ env.GIT_SHA }}
+          format: sarif
+          output: trivy-wallet-image.sarif
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+
+      - name: Upload wallet API Trivy SARIF
+        if: always() && hashFiles('trivy-wallet-image.sarif') != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-wallet-image.sarif
+          category: trivy-wallet-image
+
+      - name: Configure AWS credentials
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_PROD }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push production candidate image to ECR
+        if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        id: push
+        run: |
+          set -euo pipefail
+          repository="${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}"
+
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            image_tag="pr-${{ github.event.pull_request.number }}-${GIT_SHA}"
+          else
+            image_tag="sha-${GIT_SHA}"
+          fi
+
+          docker tag "nomaos-wallet:ci-${GIT_SHA}" "${repository}:${image_tag}"
+          docker push "${repository}:${image_tag}"
+
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            docker tag "nomaos-wallet:ci-${GIT_SHA}" "${repository}:prod"
+            docker push "${repository}:prod"
+          fi
+
+          image_digest="$(aws ecr describe-images \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids "imageTag=${image_tag}" \
+            --query 'imageDetails[0].imageDigest' \
+            --output text)"
+
+          if [[ -z "$image_digest" || "$image_digest" == "None" ]]; then
+            echo "Unable to resolve the pushed ECR image digest." >&2
+            exit 1
+          fi
+
+          wallet_image="${repository}@${image_digest}"
+          echo "wallet_image=$wallet_image" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Production candidate image pushed"
+            echo ""
+            echo "- Wallet: \`${wallet_image}\`"
+            echo ""
+            echo "Commit: \`${GIT_SHA}\`"
+            echo "Ref: \`${{ needs.metadata.outputs.ref }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/prod'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_PROD }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy to ECS
+        run: bash scripts/ecs/deploy.sh
+        env:
+          ECS_CLUSTER: ${{ env.ECS_CLUSTER }}
+          ECS_SERVICE: ${{ env.ECS_SERVICE }}
+          WALLET_CONTAINER_NAME: ${{ env.ECS_WALLET_CONTAINER_NAME }}
+          WALLET_IMAGE: ${{ needs.build.outputs.wallet_image }}
+
+  rollback:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_PROD }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Roll back ECS deployment
+        run: bash scripts/ecs/rollback.sh
+        env:
+          ECS_CLUSTER: ${{ env.ECS_CLUSTER }}
+          ECS_SERVICE: ${{ env.ECS_SERVICE }}
+          TASK_DEFINITION_ARN: ${{ inputs.task_definition_arn }}

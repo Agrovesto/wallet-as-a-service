@@ -1,0 +1,64 @@
+name: Git metadata
+description: Expose commit, branch, author, timestamp, and build metadata for CI/CD.
+
+outputs:
+  sha:
+    description: Full commit SHA.
+    value: ${{ steps.metadata.outputs.sha }}
+  short_sha:
+    description: Short commit SHA.
+    value: ${{ steps.metadata.outputs.short_sha }}
+  branch:
+    description: Source branch for pull requests or the pushed branch.
+    value: ${{ steps.metadata.outputs.branch }}
+  ref:
+    description: Full Git ref.
+    value: ${{ steps.metadata.outputs.ref }}
+  commit_author:
+    description: Commit author name and email.
+    value: ${{ steps.metadata.outputs.commit_author }}
+  commit_timestamp:
+    description: Commit timestamp in RFC 3339 format.
+    value: ${{ steps.metadata.outputs.commit_timestamp }}
+  commit_subject:
+    description: Commit subject.
+    value: ${{ steps.metadata.outputs.commit_subject }}
+  build_number:
+    description: GitHub Actions run number.
+    value: ${{ steps.metadata.outputs.build_number }}
+  version:
+    description: CI-generated image version.
+    value: ${{ steps.metadata.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Collect Git metadata
+      shell: bash
+      env:
+        HEAD_REF: ${{ github.head_ref }}
+        REF_NAME: ${{ github.ref_name }}
+        REF: ${{ github.ref }}
+        RUN_NUMBER: ${{ github.run_number }}
+      run: |
+        set -euo pipefail
+
+        sha="$(git rev-parse HEAD)"
+        short_sha="$(git rev-parse --short=12 HEAD)"
+        branch="${HEAD_REF:-$REF_NAME}"
+        commit_author="$(git show -s --format='%an <%ae>' HEAD)"
+        commit_timestamp="$(git show -s --format=%cI HEAD)"
+        commit_subject="$(git show -s --format=%s HEAD)"
+        version="${RUN_NUMBER}-${short_sha}"
+
+        {
+          echo "sha=${sha}"
+          echo "short_sha=${short_sha}"
+          echo "branch=${branch}"
+          echo "ref=${REF}"
+          echo "commit_author=${commit_author}"
+          echo "commit_timestamp=${commit_timestamp}"
+          echo "commit_subject=${commit_subject}"
+          echo "build_number=${RUN_NUMBER}"
+          echo "version=${version}"
+        } >> "$GITHUB_OUTPUT"

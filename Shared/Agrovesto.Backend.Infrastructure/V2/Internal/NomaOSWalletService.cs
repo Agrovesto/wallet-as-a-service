@@ -1,4 +1,4 @@
-﻿using Agrovesto.Backend.Core.CoreUtils;
+using Agrovesto.Backend.Core.CoreUtils;
 using Agrovesto.Backend.Core.Enums;
 using Agrovesto.Backend.Core.Exceptions;
 using Agrovesto.Backend.Core.Interfaces.Repositories;
@@ -8,6 +8,7 @@ using Agrovesto.Backend.Core.Models.Businesses.Wallets;
 using Agrovesto.Backend.Core.Models.Businesses.Wallets.FCMBModels;
 using Agrovesto.Backend.Core.Models.Common;
 using Agrovesto.Backend.Core.Models.Common.WalletServiceRequest.MomoRequest;
+using Agrovesto.Backend.Core.Observability;
 using Agrovesto.Backend.Core.V2.Onboarding;
 using Agrovesto.Backend.Infrastructure.DB;
 using Agrovesto.Backend.Infrastructure.Entities.Common;
@@ -23,6 +24,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using Serilog;
 using System;
+using System.Diagnostics;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -189,6 +191,10 @@ namespace Agrovesto.Backend.Infrastructure.V2.Internal
 
         public async Task<(bool status, string message, CreateWalletResult? data)> CreateWallet(Core.Models.Businesses.CreateWalletRequest request, WalletQueryParams args)
         {
+            using var activity = NomaosDiagnostics.ActivitySource.StartActivity("wallet.create");
+            activity?.SetTag("wallet.provider", request.WalletProviderCode);
+            activity?.SetTag("wallet.context", string.IsNullOrWhiteSpace(args.organizationCode) ? "personal" : "organization");
+
             if (string.IsNullOrWhiteSpace(request.TransactionPin))
                 throw new Exception("Transaction PIN is required");
 
@@ -366,6 +372,10 @@ namespace Agrovesto.Backend.Infrastructure.V2.Internal
            TopUpWalletRequest request,
            WalletQueryParams args)
         {
+            using var activity = NomaosDiagnostics.ActivitySource.StartActivity("wallet.top_up");
+            activity?.SetTag("wallet.provider", request.WalletProviderCode);
+            activity?.SetTag("wallet.id", request.UserWalletId);
+
             try
             {
                 if (request.Amount <= 0)
@@ -524,6 +534,10 @@ namespace Agrovesto.Backend.Infrastructure.V2.Internal
         }
         public async Task<string> HandleTopUpWebhook(ProviderWebhookRequest request)
         {
+            using var activity = NomaosDiagnostics.ActivitySource.StartActivity("wallet.top_up_webhook");
+            activity?.SetTag("wallet.provider", request?.Provider);
+            activity?.SetTag("wallet.transaction_reference", request?.TransactionReference);
+
             if (request == null || string.IsNullOrWhiteSpace(request.TransactionReference))
                 return "Invalid transaction";
 
@@ -634,6 +648,10 @@ namespace Agrovesto.Backend.Infrastructure.V2.Internal
         }
         public async Task<ProviderResponse> WithdrawWallet(WithdrawWalletRequest request, WalletQueryParams args)
         {
+            using var activity = NomaosDiagnostics.ActivitySource.StartActivity("wallet.withdraw");
+            activity?.SetTag("wallet.provider", request.WalletProviderCode);
+            activity?.SetTag("wallet.id", request.UserWalletId);
+
             try
             {
                 if (request.Amount <= 0)
@@ -765,6 +783,9 @@ namespace Agrovesto.Backend.Infrastructure.V2.Internal
 
         public async Task<(bool status, string message, WalletDisbursementResult? data)> DisburseToSubscribers(WalletDisbursementRequest request, WalletQueryParams args)
         {
+            using var activity = NomaosDiagnostics.ActivitySource.StartActivity("wallet.disburse");
+            activity?.SetTag("wallet.recipient_count", request.RecipientUserIds.Count);
+
             if (request.Amount <= 0)
                 return (false, "Disbursement amount must be greater than zero", null);
 
@@ -914,6 +935,9 @@ namespace Agrovesto.Backend.Infrastructure.V2.Internal
 
         public async Task<(bool status, string message, WalletTransferReceipt? data)> TransferBetweenWallets(WalletTransferRequest request, WalletQueryParams args)
         {
+            using var activity = NomaosDiagnostics.ActivitySource.StartActivity("wallet.transfer");
+            activity?.SetTag("wallet.source_id", request.SourceWalletId);
+
             if (request.Amount <= 0)
                 return (false, "Transfer amount must be greater than zero", null);
 
@@ -1199,6 +1223,9 @@ namespace Agrovesto.Backend.Infrastructure.V2.Internal
 
         public async Task<(bool status, string message, BankTransferReceipt? data)> TransferToBank(BankTransferRequest request, WalletQueryParams args)
         {
+            using var activity = NomaosDiagnostics.ActivitySource.StartActivity("wallet.bank_transfer");
+            activity?.SetTag("wallet.bank_code", request.BankCode);
+
             if (request.Amount <= 0)
                 return (false, "Transfer amount must be greater than zero", null);
 
@@ -1475,8 +1502,12 @@ namespace Agrovesto.Backend.Infrastructure.V2.Internal
 
         public async Task<(bool status, string message, TokenResult? token)> ValidateWalletPin(ValidateWalletPinRequest request, WalletQueryParams args)
         {
+            using var activity = NomaosDiagnostics.ActivitySource.StartActivity("wallet.validate_pin");
+            activity?.SetTag("wallet.id", request.WalletId);
+
             if (string.IsNullOrWhiteSpace(request.Pin))
             {
+                activity?.SetTag("wallet.validation_outcome", "invalid_pin");
                 _logger.LogWarning("Transaction PIN is required for UserId: {UserId}, WalletId: {WalletId}", args.UserId, request.WalletId);
                 throw new BaseException(ExceptionType.BAD_REQUEST, "Transaction PIN is required");
             }

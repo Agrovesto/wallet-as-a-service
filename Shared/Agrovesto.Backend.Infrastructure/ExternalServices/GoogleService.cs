@@ -11,6 +11,7 @@ using System.Text;
 using System.Threading.Tasks;
 using Agrovesto.Backend.Core.Interfaces.Services;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Agrovesto.Backend.Infrastructure.ExternalServices
 {
@@ -21,9 +22,11 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices
         private readonly string _jsonFilePath;
         private readonly string _sharedDriveId;
         private readonly string? _rootFolderId;
+        private readonly ILogger<GoogleDriveService> _logger;
 
-        public GoogleDriveService(IConfiguration config, IHostEnvironment environment)
+        public GoogleDriveService(IConfiguration config, IHostEnvironment environment, ILogger<GoogleDriveService> logger)
         {
+            _logger = logger;
             _sharedDriveId = config["GoogleDrive:SharedDriveId"]; // From appsettings.json
             var jsonPath = Path.Combine(environment.ContentRootPath, config["GoogleDrive:CredentialsPath"]);
 
@@ -70,7 +73,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices
 
                 foreach (var i in files.Files)
                 {
-                    Console.WriteLine($"Folder Name: {i.Name} | ID: {i.Id}");
+                    _logger.LogDebug("Found Google Drive folder {FolderName} ({FolderId})", i.Name, i.Id);
                 }
                 var fileMetadata = new Google.Apis.Drive.v3.Data.File()
                 {
@@ -100,8 +103,9 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices
                 throw new Exception();
             }
 
-            catch(Exception ex) {
-
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Google Drive image upload failed");
                 throw new Exception("Image upload failed");
             }
         }
