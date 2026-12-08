@@ -58,6 +58,11 @@ RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
       grep -n -i -E -C 3 \
         'error CS|error NU|error MSB|error NETSDK|: error |Exception|license' \
         /tmp/publish.log || cat /tmp/publish.log; \
+      # Emit the raw failures as GitHub annotations: buildx truncates this \
+      # step's stderr, which hides the root cause on red PR runs. \
+      grep -E 'error [A-Z]+[0-9]+' /tmp/publish.log | head -n 40 \
+        | sed -E 's#^(.*/)?([^/:]+):([0-9]+)?:? ?(error .*)#::error file=\2,line=\3::\4#' || true; \
+      grep -E 'error [A-Z]+[0-9]+' /tmp/publish.log | head -n 40 || true; \
       exit "$rc"; \
     fi
 
