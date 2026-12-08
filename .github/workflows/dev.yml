@@ -218,12 +218,24 @@ jobs:
 
       - name: Test with coverage
         id: tests
+        shell: bash
         run: |
+          set +e
           dotnet test "${{ env.TEST_PROJECT }}" -c Release --no-build \
             --logger "trx;LogFileName=test-results.trx" \
+            --logger "console;verbosity=normal" \
             --collect:"XPlat Code Coverage" \
             --results-directory ./coverage \
             -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+          status=$?
+          set -e
+
+          {
+            echo "## Test results"
+            python3 .github/scripts/summarise-failed-tests.py || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          exit $status
       - name: SonarQube begin
         shell: bash
         run: |
