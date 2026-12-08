@@ -18,7 +18,9 @@ public class ServiceHealthResponseWriterTests
         IEnumerable<string>? tags = null) =>
         new(status, description, duration, exception, data ?? new Dictionary<string, object>(), tags);
 
-    private static ServiceHealthReport Build(HealthStatus status, params (string Name, HealthReportEntry Entry)[] entries) =>
+    // HealthReport derives its overall status from the entries (any Unhealthy wins, then
+    // Degraded), so the status is implied by what is passed in rather than declared.
+    private static ServiceHealthReport Build(params (string Name, HealthReportEntry Entry)[] entries) =>
         ServiceHealthResponseWriter.Build(
             new HealthReport(
                 entries.ToDictionary(x => x.Name, x => x.Entry),
@@ -28,7 +30,7 @@ public class ServiceHealthResponseWriterTests
     [Fact]
     public void Includes_the_process_facts()
     {
-        var model = Build(HealthStatus.Healthy);
+        var model = Build(("sqlserver", Entry(HealthStatus.Healthy, TimeSpan.FromMilliseconds(3))));
 
         Assert.Equal("wallet", model.Service);
         Assert.Equal("Healthy", model.Status);
@@ -41,7 +43,6 @@ public class ServiceHealthResponseWriterTests
     public void Projects_each_check()
     {
         var model = Build(
-            HealthStatus.Degraded,
             ("sqlserver", Entry(HealthStatus.Healthy, TimeSpan.FromMilliseconds(3), "database is fine",
                 data: new Dictionary<string, object> { ["server"] = "sql-01" }, tags: new[] { "ready", "database" })),
             ("distributed-cache", Entry(HealthStatus.Degraded, TimeSpan.FromMilliseconds(40), "cache is unreachable",
@@ -63,15 +64,17 @@ public class ServiceHealthResponseWriterTests
     [Fact]
     public void Preserves_the_overall_status()
     {
-        Assert.Equal("Healthy", Build(HealthStatus.Healthy).Status);
-        Assert.Equal("Degraded", Build(HealthStatus.Degraded).Status);
-        Assert.Equal("Unhealthy", Build(HealthStatus.Unhealthy).Status);
+        var oneSecond = TimeSpan.FromSeconds(1);
+
+        Assert.Equal("Healthy", Build(("check", Entry(HealthStatus.Healthy, oneSecond))).Status);
+        Assert.Equal("Degraded", Build(("check", Entry(HealthStatus.Degraded, oneSecond))).Status);
+        Assert.Equal("Unhealthy", Build(("check", Entry(HealthStatus.Unhealthy, oneSecond))).Status);
     }
 
     [Fact]
     public void Handles_a_check_without_tags_or_data()
     {
-        var model = Build(HealthStatus.Healthy, ("minimal", Entry(HealthStatus.Healthy, TimeSpan.FromMilliseconds(1))));
+        var model = Build(("minimal", Entry(HealthStatus.Healthy, TimeSpan.FromMilliseconds(1))));
 
         var check = Assert.Single(model.Checks);
         Assert.Empty(check.Tags);

@@ -27,7 +27,10 @@ public class UserWalletRepositoryPinTests
             Id = WalletId,
             UserId = "user-1",
             WalletProviderId = 1,
-            WalletNumber = "0123456789"
+            WalletNumber = "0123456789",
+            // RowVersion is a [Timestamp] concurrency token. SQL Server generates it, but the
+            // in-memory provider does not, and it refuses to insert the row without a value.
+            RowVersion = new byte[] { 0, 0, 0, 0, 0, 0, 0, 1 }
         });
 
         var security = new WalletSecurity
