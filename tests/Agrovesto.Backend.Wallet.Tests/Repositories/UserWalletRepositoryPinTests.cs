@@ -37,7 +37,10 @@ public class UserWalletRepositoryPinTests
         {
             Id = 1,
             UserWalletId = WalletId,
-            TransactionPinHash = BCrypt.Net.BCrypt.HashPassword(CorrectPin)
+            TransactionPinHash = BCrypt.Net.BCrypt.HashPassword(CorrectPin),
+            // Non-nullable in the model, so EF marks it required and the in-memory provider
+            // (unlike SQL Server, where the column has a default) refuses a null insert.
+            Txn = "seed-transaction-reference"
         };
 
         configureSecurity?.Invoke(security);
