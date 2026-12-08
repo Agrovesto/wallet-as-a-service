@@ -16,6 +16,7 @@ permissions:
   contents: read
   checks: write
   pull-requests: read
+  issues: write
 
 env:
   AWS_REGION: eu-west-1
@@ -170,6 +171,11 @@ jobs:
     runs-on: ubuntu-latest
     environment: secops
     timeout-minutes: 30
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+      issues: write
     env:
       SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -233,9 +239,18 @@ jobs:
           {
             echo "## Test results"
             python3 .github/scripts/summarise-failed-tests.py || true
-          } >> "$GITHUB_STEP_SUMMARY"
+          } > /tmp/test-summary.md
+          cat /tmp/test-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+          if [ $status -ne 0 ] && [ "${{ github.event_name }}" = "pull_request" ]; then
+            gh pr comment "${{ github.event.pull_request.number }}" \
+              --body-file /tmp/test-summary.md --edit-last --create-if-none \
+              2>/dev/null || true
+          fi
 
           exit $status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: SonarQube begin
         shell: bash
         run: |
