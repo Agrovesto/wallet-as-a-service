@@ -81,6 +81,38 @@ jobs:
             echo 'No coverage summary was produced.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Surface failing tests as annotations
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob
+          import xml.etree.ElementTree as ET
+
+          ns = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
+          trx_files = glob.glob('TestResults/**/*.trx', recursive=True)
+
+          if not trx_files:
+              print('::error title=No test results::dotnet test produced no .trx file, so the run '
+                    'failed before or while executing tests.')
+              raise SystemExit(0)
+
+          failures = 0
+          total = 0
+          for path in trx_files:
+              for result in ET.parse(path).getroot().findall('.//t:UnitTestResult', ns):
+                  total += 1
+                  if result.get('outcome') != 'Failed':
+                      continue
+                  failures += 1
+                  message = result.find('.//t:Message', ns)
+                  text = (message.text or '').strip() if message is not None else 'no message'
+                  text = ' | '.join(line.strip() for line in text.splitlines() if line.strip())[:900]
+                  name = result.get('testName') or 'unknown test'
+                  print(f'::error title={name}::{text}')
+
+          print(f'::notice title=Test summary::{failures} failed / {total} executed')
+          PY
+
       - name: Upload test and coverage results
         if: always()
         uses: actions/upload-artifact@v4
@@ -89,5 +121,4 @@ jobs:
           path: |
             TestResults/**/*.trx
             TestResults/coverage-report/**
-          retention-days: 14
           if-no-files-found: warn
