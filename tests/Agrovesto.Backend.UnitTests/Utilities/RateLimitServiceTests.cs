@@ -43,7 +43,8 @@ public class RateLimitServiceTests
             "otp:user-1",
             "1",
             It.Is<DistributedCacheEntryOptions>(options =>
-                options.AbsoluteExpiration > DateTimeOffset.UtcNow.AddMinutes(9))), Times.Once);
+                options.AbsoluteExpiration > DateTimeOffset.UtcNow.AddMinutes(9)),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
