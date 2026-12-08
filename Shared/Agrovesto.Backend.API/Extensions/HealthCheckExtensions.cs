@@ -78,7 +78,7 @@ public static class HealthCheckExtensions
         return app;
     }
 
-    private static IReadOnlyDictionary<HealthStatus, int> CreateStatusCodes() =>
+    private static Dictionary<HealthStatus, int> CreateStatusCodes() =>
         new Dictionary<HealthStatus, int>
         {
             [HealthStatus.Healthy] = StatusCodes.Status200OK,

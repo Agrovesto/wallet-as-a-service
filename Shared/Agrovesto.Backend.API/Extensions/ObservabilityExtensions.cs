@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using Agrovesto.Backend.API.Observability;
 using Agrovesto.Backend.Core.Observability;
+using AWS.Logger;
 using AWS.Logger.SeriLog;
 using OpenTelemetry;
 using OpenTelemetry.Exporter;
@@ -55,12 +56,13 @@ public static class ObservabilityExtensions
 
             // Credentials are intentionally unset. AWS.Logger resolves them through
             // the SDK default chain, including the workload's IAM role.
+            // Serilog's default MessageTemplateTextFormatter is used: the AWS
+            // sink's textFormatter parameter is of type ITextFormatter.
             loggerConfiguration.WriteTo.AWSSeriLog(new AWSLoggerConfig
             {
                 LogGroup = logGroup,
                 Region = region
-            }, textFormatter: new ExpressionTextFormatter(
-                "[{Timestamp:HH:mm:ss} {Level:u3}] [{ServiceName}] [{TraceId}] [{SpanId}] {Message:lj}{NewLine}{Exception}"),
+            },
             restrictedToMinimumLevel: LogEventLevel.Information);
         }
 

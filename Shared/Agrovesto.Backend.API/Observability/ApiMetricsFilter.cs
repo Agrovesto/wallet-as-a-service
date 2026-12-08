@@ -26,8 +26,6 @@ public sealed class ApiMetricsFilter : IAsyncActionFilter
 
             if (result.Exception is not null)
                 outcome = "exception";
-
-            return result;
         }
         catch
         {
