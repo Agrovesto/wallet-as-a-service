@@ -1,4 +1,4 @@
-﻿using AfricasTalkingCS;
+using AfricasTalkingCS;
 using Agrovesto.Backend.Core.Exceptions;
 using Agrovesto.Backend.Core.Interfaces.Services;
 using Agrovesto.Backend.Core.Models.Common;
@@ -47,9 +47,11 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.NotificationService
                 var sms = gateway.SendMessage(request.contacts.FirstOrDefault(), request.message);
                 foreach (var res in sms["SMSMessageData"]["Recipients"])
                 {
+                    // res values are dynamic (JSON), so interpolate to string before
+                    // handing them to the ILogger structured-logging extension.
                     _log.LogInformation(
                         "AfricasTalking SMS recipient status {Status}, message {MessageId}, cost {Cost}",
-                        res["status"], res["messageId"], res["cost"]);
+                        (string)res["status"], (string)res["messageId"], (string)res["cost"]);
                 }
 
                 return (null, true);
