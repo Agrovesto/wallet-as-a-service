@@ -270,29 +270,10 @@ jobs:
         if: always() && steps.tests.outcome == 'failure'
         shell: bash
         run: |
-          {
-            echo "## ❌ Failing tests"
-            echo
-            echo '```'
-            python3 - <<'PY'
-            import glob, xml.etree.ElementTree as ET
-            failed = 0
-            for path in glob.glob("coverage/**/*.trx", recursive=True):
-                try:
-                    root = ET.parse(path).getroot()
-                except Exception:
-                    continue
-                for node in root.iter():
-                    if node.tag.endswith("UnitTestResult") and node.get("outcome") == "Failed":
-                        failed += 1
-                        print(f"{node.get('testName')}  [{node.get('duration')}]")
-                        msg = node.find(".//{*}Message")
-                        if msg is not None and msg.text:
-                            print("    " + msg.text.strip().splitlines()[0][:300])
-            print(f"\n{failed} test(s) failed.")
-            PY
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "## ❌ Failing tests" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/scripts/summarise-failed-tests.py >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
   # =========================================================================
   # PR: Build image + Trivy image scan (NO PUSH)
