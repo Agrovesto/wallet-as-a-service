@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat code coverage">
+        <Configuration>
+          <Format>cobertura</Format>
+          <!--
+            Coverage is scoped to the units that are fully under test, not the whole 200k-line
+            shared tree (which would report ~2% forever and mean nothing). Every iteration of
+            the test backlog adds its namespace here, so the gate ratchets upwards.
+          -->
+          <Include>
+            [Agrovesto.Backend.Infrastructure]Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices.WalletServiceFactory,
+            [Agrovesto.Backend.Infrastructure]Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices.WalletResponseService*,
+            [Agrovesto.Backend.Infrastructure]Agrovesto.Backend.Infrastructure.ExternalServices.NotificationService.OtpGenerator,
+            [Agrovesto.Backend.Infrastructure]Agrovesto.Backend.Infrastructure.ExternalServices.NotificationService.OtpService,
+            [Agrovesto.Backend.API]Agrovesto.Backend.API.HealthChecks.ServiceRuntimeInfo,
+            [Agrovesto.Backend.API]Agrovesto.Backend.API.HealthChecks.DistributedCacheHealthCheck,
+            [Agrovesto.Backend.API]Agrovesto.Backend.API.HealthChecks.RequiredConfigurationHealthCheck,
+            [Agrovesto.Backend.API]Agrovesto.Backend.API.HealthChecks.ServiceHealthResponseWriter
+          </Include>
+          <ExcludeByAttribute>GeneratedCodeAttribute,CompilerGeneratedAttribute,ExcludeFromCodeCoverageAttribute</ExcludeByAttribute>
+          <ExcludeByFile>**/Migrations/**</ExcludeByFile>
+          <SkipAutoProps>true</SkipAutoProps>
+          <DeterministicReport>true</DeterministicReport>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>
