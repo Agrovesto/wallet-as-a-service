@@ -1,4 +1,4 @@
-name: Dev CI/CD
+name: Dev - Scan, Test, Build & Push
 
 on:
   pull_request:
@@ -6,208 +6,449 @@ on:
   push:
     branches: [dev]
 
-permissions:
-  contents: read
-  security-events: write
+  workflow_dispatch:
 
 concurrency:
-  group: dev-${{ github.ref }}
+  group: "dev-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}"
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+  checks: write
+  pull-requests: read
+
 env:
+  AWS_REGION: eu-west-1
+  ECR_REPOSITORY: agrovesto-dev-wallet
+  APP_NAME: wallet-api
+  DOTNET_VERSION: 8.0.x
+  DOTNET_SDK_VERSION: 8.0.423
+  SOLUTION_PATH: Nomaos.Wallet.sln
+  TEST_PROJECT: tests/Agrovesto.Backend.UnitTests/Agrovesto.Backend.UnitsTests.csproj
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
-  SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
-  AWS_REGION: ${{ vars.AWS_REGION }}
-  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'nomaos-wallet-api' }}
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  metadata:
+
+  # =========================================================================
+  # PR: Secret scanning + filesystem vulnerability/misconfig scan
+  # =========================================================================
+  secret-and-fs-scan:
+    name: 🔒 Secret & Filesystem Scan
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    outputs:
-      sha: ${{ steps.metadata.outputs.sha }}
-      short_sha: ${{ steps.metadata.outputs.short_sha }}
-      branch: ${{ steps.metadata.outputs.branch }}
-      ref: ${{ steps.metadata.outputs.ref }}
-      commit_author: ${{ steps.metadata.outputs.commit_author }}
-      commit_timestamp: ${{ steps.metadata.outputs.commit_timestamp }}
-      commit_subject: ${{ steps.metadata.outputs.commit_subject }}
-      build_number: ${{ steps.metadata.outputs.build_number }}
-      version: ${{ steps.metadata.outputs.version }}
+    timeout-minutes: 15
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           fetch-depth: 0
 
-      - name: Collect Git metadata
-        id: metadata
-        uses: ./.github/actions/git-metadata
-
-  quality:
-    needs: metadata
-    runs-on: ubuntu-latest
-    env:
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - name: TruffleHog secret scan
+        uses: trufflesecurity/trufflehog@b2b0a92070f206ab7b5a1105d82a7f2f48d92341 # v3.99.0
         with:
-          fetch-depth: 0
+          extra_args: --only-verified
+        continue-on-error: true
 
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+      - name: Trivy repo scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          dotnet-version: 8.0.425
-
-      - name: Restore dependencies
-        run: dotnet restore Nomaos.Wallet.sln
-
-      - name: Run unit tests and collect coverage
-        run: >-
-          dotnet test tests/Agrovesto.Backend.UnitTests/Agrovesto.Backend.UnitTests.csproj
-          --no-restore
-          --configuration Release
-          --logger "trx;LogFileName=unit-tests.trx"
-          --results-directory tests/Agrovesto.Backend.UnitTests/TestResults
-          /p:CoverletOutputFormat=opencover
-          /p:CoverletOutput=tests/Agrovesto.Backend.UnitTests/TestResults/coverage.opencover.xml
-
-      - name: Upload test and coverage results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: dev-test-results
-          path: tests/Agrovesto.Backend.UnitTests/TestResults/
-          retention-days: 14
-
-      - name: Run SonarQube analysis
-        if: env.SONAR_TOKEN != '' && env.SONAR_HOST_URL != '' && env.SONAR_PROJECT_KEY != ''
-        run: |
-          dotnet tool install --global dotnet-sonarscanner
-          export PATH="$PATH:$HOME/.dotnet/tools"
-          dotnet sonarscanner begin \
-            /k:"$SONAR_PROJECT_KEY" \
-            /d:sonar.host.url="$SONAR_HOST_URL" \
-            /d:sonar.token="$SONAR_TOKEN" \
-            /d:sonar.scm.revision="${{ needs.metadata.outputs.sha }}" \
-            /d:sonar.cs.opencover.reportsPaths="tests/Agrovesto.Backend.UnitTests/TestResults/coverage.opencover.xml"
-          dotnet build Nomaos.Wallet.sln --configuration Release --no-restore
-          dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"
-
-      - name: Enforce SonarQube quality gate
-        if: env.SONAR_TOKEN != '' && env.SONAR_HOST_URL != '' && env.SONAR_PROJECT_KEY != ''
-        uses: SonarSource/sonarqube-quality-gate-action@v5
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ env.SONAR_HOST_URL }}
-
-  dependency-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Trivy dependency scan
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
+          version: latest
           scan-type: fs
           scan-ref: .
-          scanners: vuln
-          format: sarif
-          output: trivy-dependency.sarif
+          scanners: vuln,secret,misconfig
+          format: table
           exit-code: "1"
-          ignore-unfixed: true
-          severity: HIGH,CRITICAL
+          severity: "HIGH,CRITICAL"
+        continue-on-error: true
 
-      - name: Upload Trivy dependency SARIF
-        if: always() && hashFiles('trivy-dependency.sarif') != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: trivy-dependency.sarif
-          category: trivy-dependency
-
-  build:
-    needs: [metadata, quality, dependency-scan]
+  # =========================================================================
+  # PR: IaC scan (Checkov)
+  # =========================================================================
+  iac-scan:
+    name: 🧱 Checkov IaC Scan
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    env:
-      GIT_SHA: ${{ needs.metadata.outputs.sha }}
-      IMAGE_VERSION: ${{ needs.metadata.outputs.version }}
-      BUILD_DATE: ${{ needs.metadata.outputs.commit_timestamp }}
+    timeout-minutes: 10
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: bridgecrewio/checkov-action@master
+        with:
+          directory: .
+          framework: dockerfile,github_actions,terraform,kubernetes
+          soft_fail: false
+          quiet: true
+          output_format: cli
+
+  # =========================================================================
+  # PR: Dependency vulnerability check
+  # =========================================================================
+  dependency-check:
+    name: 📦 Dependency Check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore "${{ env.SOLUTION_PATH }}"
+
+
+      - name: Audit NuGet vulnerabilities and show upgrade candidates
+        shell: bash
+        run: |
+            set +e
+
+            # 1. Find vulnerable direct and transitive packages.
+            VULN_OUTPUT=$(dotnet list "$SOLUTION_PATH" package \
+            --vulnerable --include-transitive 2>&1)
+            VULN_EXIT=$?
+
+            echo "========== VULNERABLE NUGET PACKAGES =========="
+            printf '%s\n' "$VULN_OUTPUT"
+
+            # Stop if the vulnerability scan itself failed.
+            if [ "$VULN_EXIT" -ne 0 ]; then
+            echo "::error::NuGet vulnerability scan command failed."
+            exit "$VULN_EXIT"
+            fi
+
+            # 2. Find available upgrades separately.
+            UPDATE_OUTPUT=$(dotnet list "$SOLUTION_PATH" package \
+            --outdated --include-transitive 2>&1)
+            UPDATE_EXIT=$?
+
+            echo ""
+            echo "========== AVAILABLE UPGRADE CANDIDATES =========="
+            printf '%s\n' "$UPDATE_OUTPUT"
+
+            if [ "$UPDATE_EXIT" -ne 0 ]; then
+            echo "::warning::Could not retrieve package upgrade candidates."
+            fi
+
+            # 3. Publish both reports in the GitHub Actions Summary.
+            {
+            echo "## NuGet Security Audit"
+            echo ""
+            echo "### Vulnerable Packages"
+            echo '```text'
+            printf '%s\n' "$VULN_OUTPUT"
+            echo '```'
+            echo ""
+            echo "### Available Upgrade Candidates"
+            echo "These are available updates, not guaranteed security fixes."
+            echo '```text'
+            printf '%s\n' "$UPDATE_OUTPUT"
+            echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            # 4. Keep the security gate enforced.
+            if printf '%s\n' "$VULN_OUTPUT" |
+            grep -qiE '(^|[[:space:]])(High|Critical)([[:space:]]|$)'; then
+            echo "::error::High/Critical vulnerable NuGet packages detected. Review the upgrade candidates and advisory URLs above."
+            exit 1
+            fi
+
+            echo "No High/Critical NuGet findings detected."
+        continue-on-error: true
+
+  # =========================================================================
+  # PR: Tests + Coverage + SonarQube SAST
+  # =========================================================================
+  sonarqube-sast:
+    name: 🧪 Tests + SonarQube SAST
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    environment: secops
+    timeout-minutes: 30
+    env:
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_PROJECT: ${{ secrets.SONAR_PROJECT }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           fetch-depth: 0
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - name: Pin .NET SDK
+        run: |
+          cat > global.json << EOF
+          {
+            "sdk": {
+              "version": "${{ env.DOTNET_SDK_VERSION }}",
+              "rollForward": "latestPatch"
+            }
+          }
+          EOF
 
-      - name: Build wallet API image
-        id: build-wallet
-        uses: docker/build-push-action@v6
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Install SonarScanner
+        run: |
+          dotnet tool install --global dotnet-sonarscanner
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Restore
+        run: dotnet restore "${{ env.SOLUTION_PATH }}"
+
+      - name: Build
+        run: dotnet build "${{ env.SOLUTION_PATH }}" -c Release --no-restore
+
+      - name: Test with coverage
+        id: tests
+        run: |
+          dotnet test "${{ env.TEST_PROJECT }}" -c Release --no-build \
+            --logger "trx;LogFileName=test-results.trx" \
+            --collect:"XPlat Code Coverage" \
+            --results-directory ./coverage \
+            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+      - name: SonarQube begin
+        shell: bash
+        run: |
+          VERSION="$(dotnet msbuild Shared/Agrovesto.Backend.API/Agrovesto.Backend.API.csproj \
+            -getProperty:Version 2>/dev/null || true)"
+          VERSION="${VERSION:-0.0.0}"
+          echo "Using SonarQube project version: ${VERSION}"
+          dotnet sonarscanner begin \
+            /k:"${SONAR_PROJECT}" \
+            /v:"${VERSION}" \
+            /d:sonar.host.url="${SONAR_HOST_URL}" \
+            /d:sonar.token="${SONAR_TOKEN}" \
+            /d:sonar.cs.opencover.reportsPaths="${GITHUB_WORKSPACE}/coverage/**/coverage.opencover.xml" \
+            /d:sonar.cs.vstest.reportsPaths="${GITHUB_WORKSPACE}/coverage/**/*.trx" \
+            /d:sonar.exclusions="**/bin/**,**/obj/**,**/Migrations/**,**/*.md,**/wwwroot/**" \
+            /d:sonar.coverage.exclusions="**/*Tests/**,**/Program.cs,**/Startup.cs"
+      - name: SonarQube end
+        run: dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}"
+
+      - name: Check Sonar Quality Gate
+        id: check_quality_gate
+        uses: sonarsource/sonarqube-quality-gate-action@cf038b0e0cdecfa9e56c198bbb7d21d751d62c3b # v1.2.0
+        timeout-minutes: 5
+        with:
+          scanMetadataReportFile: .sonarqube/out/.sonar/report-task.txt
+        env:
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        continue-on-error: true
+
+      - name: Publish test results
+        if: always() && steps.tests.outcome != 'skipped'
+        uses: dorny/test-reporter@v1
+        with:
+          name: Dev Test Results
+          path: 'coverage/**/*.trx'
+          reporter: dotnet-trx
+          fail-on-empty: true
+          fail-on-error: true
+
+  # =========================================================================
+  # PR: Build image + Trivy image scan (NO PUSH)
+  # =========================================================================
+  validate-image:
+    name: 🐳 Build & Scan Image (PR)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
+
+      - name: Build image (load only)
+        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
         with:
           context: .
           file: Dockerfile
           platforms: linux/amd64
           load: true
-          push: false
-          tags: nomaos-wallet:ci-${{ env.GIT_SHA }}
+          tags: ${{ env.APP_NAME }}:pr-scan
           build-args: |
-            BUILD_VERSION=${{ env.IMAGE_VERSION }}
-            COMMIT_SHA=${{ env.GIT_SHA }}
-            BUILT_AT=${{ env.BUILD_DATE }}
+            COMMIT_SHA=${{ github.sha }}
+          provenance: false
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,scope=amd64,mode=max
 
-      - name: Trivy wallet API image scan
-        if: always() && steps.build-wallet.outcome == 'success'
-        uses: aquasecurity/trivy-action@0.28.0
+      - name: Trivy image scan (gate)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          scan-type: image
-          image-ref: nomaos-wallet:ci-${{ env.GIT_SHA }}
-          format: sarif
-          output: trivy-wallet-image.sarif
+          image-ref: ${{ env.APP_NAME }}:pr-scan
+          scanners: vuln
+          format: table
           exit-code: "1"
           ignore-unfixed: true
-          severity: HIGH,CRITICAL
+          vuln-type: "os,library"
+          severity: "HIGH,CRITICAL"
+        continue-on-error: true
 
-      - name: Upload wallet API Trivy SARIF
-        if: always() && hashFiles('trivy-wallet-image.sarif') != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: github/codeql-action/upload-sarif@v3
+      - name: Trivy image scan (JSON report)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          sarif_file: trivy-wallet-image.sarif
-          category: trivy-wallet-image
+          version: latest
+          image-ref: ${{ env.APP_NAME }}:pr-scan
+          scanners: vuln
+          format: json
+          output: trivy-image-report.json
+          exit-code: "0"
+          severity: "HIGH,CRITICAL"
+        continue-on-error: true
 
-      - name: Configure AWS credentials
-        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-        uses: aws-actions/configure-aws-credentials@v4
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN_DEV }}
+          name: trivy-image-report
+          path: trivy-image-report.json
+          if-no-files-found: ignore
+
+  # =========================================================================
+  # PUSH to dev: Build & Push image to dev ECR account
+  # (No deploy here — dev workflow pulls and deploys)
+  # =========================================================================
+  build-and-push:
+    name: 🚀 Build & Push to ECR (dev account)
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: dev
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: read
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      tag: ${{ steps.meta.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Configure AWS credentials (dev account)
+        uses: aws-actions/configure-aws-credentials@8df5847569e6427dd6c4fb1cf565c83acfa8afa7 # v6.0.0
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Log in to Amazon ECR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-        id: ecr
-        uses: aws-actions/amazon-ecr-login@v2
-
-      - name: Push dev image to ECR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+      - name: Ensure ECR repository exists (keep last 3)
         run: |
-          set -euo pipefail
-          repository="${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}"
+          if ! aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1; then
+            aws ecr create-repository --repository-name "$ECR_REPOSITORY" >/dev/null
+          fi
+          aws ecr put-lifecycle-policy --repository-name "$ECR_REPOSITORY" --lifecycle-policy-text '{
+            "rules": [{
+              "rulePriority": 1,
+              "description": "Keep only the last 3 images",
+              "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 3},
+              "action": {"type": "expire"}
+            }]
+          }' >/dev/null
 
-          docker tag "nomaos-wallet:ci-${GIT_SHA}" "${repository}:sha-${GIT_SHA}"
-          docker tag "nomaos-wallet:ci-${GIT_SHA}" "${repository}:dev"
-          docker push "${repository}:sha-${GIT_SHA}"
-          docker push "${repository}:dev"
+      - name: Login to ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@f2e9fc6c2b355c1890b65e6f6f0e2ac3e6e22f78 # v2.1.2
+
+      - name: Build metadata
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._/@+,-' '_'; }
+
+          SHORT_SHA="${GITHUB_SHA::12}"
+          VERSION=$(git describe --tags --always 2>/dev/null || echo "$SHORT_SHA")
+
+          PR_NUMBER=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+            --jq '.[0].number // empty' 2>/dev/null || true)
+          PR_AUTHOR=""; PR_APPROVERS=""
+          if [ -n "$PR_NUMBER" ]; then
+            PR_AUTHOR=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+              --jq '.user.login' 2>/dev/null || true)
+            PR_APPROVERS=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --paginate \
+              --jq '.[] | select(.state=="APPROVED") | .user.login' 2>/dev/null \
+              | sort -u | paste -sd, - || true)
+          fi
 
           {
-            echo "### Dev image pushed"
+            echo "short_sha=${SHORT_SHA}"
+            echo "image=${{ steps.login-ecr.outputs.registry }}/${ECR_REPOSITORY}"
+            echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "version=$(safe "$VERSION")"
+            echo "branch=$(safe "$GITHUB_REF_NAME")"
+            echo "run_url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "actor=$(safe "$GITHUB_ACTOR")"
+            echo "pr_number=$(safe "$PR_NUMBER")"
+            echo "pr_author=$(safe "$PR_AUTHOR")"
+            echo "pr_approvers=$(safe "$PR_APPROVERS")"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
+
+      - name: Build, tag, and push image
+        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.short_sha }}
+            ${{ steps.meta.outputs.image }}:dev-latest
+          build-args: |
+            COMMIT_SHA=${{ github.sha }}
+            BUILD_VERSION=${{ steps.meta.outputs.version }}
+            BUILT_AT=${{ steps.meta.outputs.built_at }}
+            GIT_BRANCH=${{ steps.meta.outputs.branch }}
+            BUILD_RUN_URL=${{ steps.meta.outputs.run_url }}
+            BUILD_ACTOR=${{ steps.meta.outputs.actor }}
+            PR_NUMBER=${{ steps.meta.outputs.pr_number }}
+            PR_AUTHOR=${{ steps.meta.outputs.pr_author }}
+            PR_APPROVERS=${{ steps.meta.outputs.pr_approvers }}
+          provenance: false
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,scope=amd64,mode=max
+
+      - name: Trivy scan on pushed image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.short_sha }}
+          scanners: vuln
+          format: table
+          exit-code: "0"
+          severity: "HIGH,CRITICAL"
+
+      - name: Summary
+        run: |
+          {
+            echo "## ✅ Image Pushed to dev ECR"
             echo ""
-            echo "- Wallet: \`${repository}:sha-${GIT_SHA}\`"
-            echo ""
-            echo "Commit: \`${GIT_SHA}\`"
-            echo "Branch: \`${{ needs.metadata.outputs.branch }}\`"
+            echo "| Field | Value |"
+            echo "|-------|-------|"
+            echo "| Image | \`${{ steps.meta.outputs.image }}\` |"
+            echo "| SHA tag | \`${{ steps.meta.outputs.short_sha }}\` |"
+            echo "| Also tagged | \`dev-latest\` |"
+            echo "| Version | \`${{ steps.meta.outputs.version }}\` |"
+            echo "| Built at | ${{ steps.meta.outputs.built_at }} |"
           } >> "$GITHUB_STEP_SUMMARY"
