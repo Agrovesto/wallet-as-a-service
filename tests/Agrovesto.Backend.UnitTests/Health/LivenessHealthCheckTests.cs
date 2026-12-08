@@ -14,8 +14,8 @@ public class LivenessHealthCheckTests
             "liveness",
             _ => new LivenessHealthCheck(),
             HealthStatus.Unhealthy,
-            null,
-            TimeSpan.Zero);
+            tags: null,
+            timeout: null);
         var result = await check.CheckHealthAsync(new HealthCheckContext
         {
             Registration = registration

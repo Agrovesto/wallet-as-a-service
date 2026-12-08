@@ -29,7 +29,9 @@ public class HealthCheckResponseWriterTests
         context.Response.Body.Position = 0;
         using var reader = new StreamReader(context.Response.Body, Encoding.UTF8);
         var json = await reader.ReadToEndAsync();
-        Assert.Contains("\"status\":\"Healthy\"", json);
+        // The writer uses WriteAsJsonAsync, which emits camelCase property names
+        // and camelCase enum values.
+        Assert.Contains("\"status\":\"healthy\"", json);
         Assert.Contains("\"name\":\"database\"", json);
         Assert.Contains("Database is reachable", json);
     }
