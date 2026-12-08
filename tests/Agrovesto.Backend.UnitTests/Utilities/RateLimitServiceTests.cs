@@ -34,7 +34,7 @@ public class RateLimitServiceTests
         _cache.Setup(x => x.SetStringAsync(
                 "otp:user-1",
                 "1",
-                It.IsAny<DistributedCacheEntryOptions>()))
+                It.IsAny<DistributedCacheEntryOptions>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         await _service.IsRateLimitedAsync("user-1", RateLimitType.OTP);
@@ -54,7 +54,7 @@ public class RateLimitServiceTests
         _cache.Setup(x => x.SetStringAsync(
                 "login:user-1",
                 "3",
-                It.IsAny<DistributedCacheEntryOptions>()))
+                It.IsAny<DistributedCacheEntryOptions>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         await _service.IsRateLimitedAsync("user-1", RateLimitType.LOGIN);
@@ -62,7 +62,7 @@ public class RateLimitServiceTests
         _cache.Verify(x => x.SetStringAsync(
             "login:user-1",
             "3",
-            It.IsAny<DistributedCacheEntryOptions>()), Times.Once);
+            It.IsAny<DistributedCacheEntryOptions>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public class RateLimitServiceTests
         _cache.Verify(x => x.SetStringAsync(
             It.IsAny<string>(),
             It.IsAny<string>(),
-            It.IsAny<DistributedCacheEntryOptions>()), Times.Never);
+            It.IsAny<DistributedCacheEntryOptions>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
