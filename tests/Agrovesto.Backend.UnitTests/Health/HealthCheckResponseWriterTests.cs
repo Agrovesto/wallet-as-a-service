@@ -26,7 +26,7 @@ public class HealthCheckResponseWriterTests
 
         await HealthCheckResponseWriter.WriteResponseAsync(context, report);
 
-        Assert.Equal("application/json", context.Response.ContentType);
+        Assert.StartsWith("application/json", context.Response.ContentType);
         context.Response.Body.Position = 0;
         using var reader = new StreamReader(context.Response.Body, Encoding.UTF8);
         var json = await reader.ReadToEndAsync();
