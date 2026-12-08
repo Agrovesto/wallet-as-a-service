@@ -79,8 +79,9 @@ public class RateLimitServiceTests
 
         _cache.Verify(x => x.SetAsync(
             It.IsAny<string>(),
-            It.IsAny<string>(),
-            It.IsAny<DistributedCacheEntryOptions>(), It.IsAny<CancellationToken>()), Times.Never);
+            It.IsAny<byte[]>(),
+            It.IsAny<DistributedCacheEntryOptions>(),
+            It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
