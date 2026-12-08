@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Agrovesto.Backend.API.HealthChecks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -29,10 +30,22 @@ public class HealthCheckResponseWriterTests
         context.Response.Body.Position = 0;
         using var reader = new StreamReader(context.Response.Body, Encoding.UTF8);
         var json = await reader.ReadToEndAsync();
-        // The writer uses WriteAsJsonAsync, which emits camelCase property names
-        // and camelCase enum values.
-        Assert.Contains("\"status\":\"healthy\"", json);
-        Assert.Contains("\"name\":\"database\"", json);
-        Assert.Contains("Database is reachable", json);
+
+        // Assert on structure rather than literal casing: the writer serialises
+        // whichever JsonSerializerOptions are registered for the application.
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+
+        Assert.Equal(HealthStatus.Healthy, ParseStatus(root.GetProperty("status")));
+
+        var check = Assert.Single(root.GetProperty("checks").EnumerateArray());
+        Assert.Equal("database", check.GetProperty("name").GetString());
+        Assert.Equal(HealthStatus.Healthy, ParseStatus(check.GetProperty("status")));
+        Assert.Equal("Database is reachable", check.GetProperty("description").GetString());
     }
+
+    private static HealthStatus ParseStatus(JsonElement element) =>
+        element.ValueKind == JsonValueKind.Number
+            ? (HealthStatus)element.GetInt32()
+            : Enum.Parse<HealthStatus>(element.GetString()!, ignoreCase: true);
 }
