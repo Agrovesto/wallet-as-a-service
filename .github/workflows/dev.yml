@@ -239,7 +239,6 @@ jobs:
           {
             echo "## Test results"
             python3 .github/scripts/summarise-failed-tests.py || true
-            python3 .github/scripts/_debug-trx-detail.py || true
           } > /tmp/test-summary.md
           cat /tmp/test-summary.md >> "$GITHUB_STEP_SUMMARY"
 
