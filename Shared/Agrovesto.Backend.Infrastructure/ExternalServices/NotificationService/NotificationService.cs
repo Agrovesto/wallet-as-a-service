@@ -47,17 +47,16 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.NotificationService
                 var sms = gateway.SendMessage(request.contacts.FirstOrDefault(), request.message);
                 foreach (var res in sms["SMSMessageData"]["Recipients"])
                 {
-                    Console.WriteLine((string)res["number"] + ": ");
-                    Console.WriteLine((string)res["status"] + ": ");
-                    Console.WriteLine((string)res["messageId"] + ": ");
-                    Console.WriteLine((string)res["cost"] + ": ");
+                    _log.LogInformation(
+                        "AfricasTalking SMS recipient status {Status}, message {MessageId}, cost {Cost}",
+                        res["status"], res["messageId"], res["cost"]);
                 }
 
                 return (null, true);
             }
             catch (AfricasTalkingGatewayException exception)
             {
-                Console.WriteLine(exception);
+                _log.LogError(exception, "AfricasTalking SMS request failed");
 
                 return (null, true);
             }
@@ -118,14 +117,13 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.NotificationService
 
                 var result = JsonConvert.DeserializeObject<TermiiResponse>(responseBody);
 
-                Console.WriteLine($"Status Code: {response.StatusCode}");
-                Console.WriteLine($"Response: {responseBody}");
+                _log.LogDebug("Termii SMS request returned HTTP {StatusCode}", response.StatusCode);
 
                 return (result, response.IsSuccessStatusCode);
             }
             catch (HttpRequestException ex)
             {
-                Console.WriteLine($"Request error: {ex.Message}");
+                _log.LogError(ex, "Termii SMS request failed");
                 return (new TermiiResponse(), false);
             }
 
@@ -192,23 +190,17 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.NotificationService
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    _log.LogError(
-                        "Termii EMAIL failed. Status: {Status}, Body: {Body}",
-                        response.StatusCode,
-                        responseBody
-                    );
+                    _log.LogError("Termii email request failed with HTTP {StatusCode}", response.StatusCode);
                     return;
                 }
 
-                _log.LogInformation("Email sent to {Destination}", destination);
+                _log.LogInformation("Termii email sent successfully");
 
                 // return (result, response.IsSuccessStatusCode);
             }
             catch (HttpRequestException ex)
             {
-                Console.WriteLine($"Request error: {ex.Message}");
-                //return (new TermiiResponse(), false);
-                _log.LogError($"Failed to send email to {destination}. Error: {ex.Message}");
+                _log.LogError(ex, "Termii email request failed");
             }
 
 
@@ -230,11 +222,9 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.NotificationService
 
             var formattedDestination = FormatPhoneNumberToInternational(destination, countryCode);
 
-            _log.LogWarning(
-    "Termii config check → key:{HasKey}, url:{Url}",
-    !string.IsNullOrWhiteSpace(apikey),
-    _config["TermiSMS:url"]
-);
+            _log.LogDebug(
+                "Termii SMS configuration check: key configured {HasKey}",
+                !string.IsNullOrWhiteSpace(apikey));
 
             var payload = new
             {
@@ -259,20 +249,16 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.NotificationService
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    _log.LogError(
-                        "Termii SMS failed. Status: {Status}, Body: {Body}",
-                        response.StatusCode,
-                        responseBody
-                    );
+                    _log.LogError("Termii SMS request failed with HTTP {StatusCode}", response.StatusCode);
                     return;
                 }
 
-                _log.LogInformation("SMS sent to {Destination}", formattedDestination);
+                _log.LogInformation("Termii SMS sent successfully");
 
             }
             catch (HttpRequestException ex)
             {
-                _log.LogError($"Failed to send SMS to {formattedDestination}. Error: {ex.Message}");
+                _log.LogError(ex, "Termii SMS request failed");
             }
         }
         private static string FormatPhoneNumberToInternational(string phoneNumber, string countryCode)

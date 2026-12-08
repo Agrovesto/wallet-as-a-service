@@ -87,17 +87,14 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                     bankCode = bankCode,
                     accountNumber = accountNumber
                 };
-                _log.LogInformation($"Interbank Name Enquiry. Request URL: {@params.payoutUrl}");
+                _log.LogDebug("Preparing CafeOne interbank name enquiry");
 
                 var content = new StringContent(JsonConvert.SerializeObject(payload), Encoding.UTF8, "application/json");
-
-                _log.LogInformation($"Request Payload: {content}");
-
 
                 var request = await _httpService.Post($"{@params.payoutUrl}/api/Payout/name-enquiry", content,headers);
                 // request.EnsureSuccessStatusCode();
                 var readResponse = await request.Content.ReadAsStringAsync();
-                _log.LogInformation($"Response received for Name Enquiry. Response: {readResponse}");
+                _log.LogDebug("CafeOne interbank name enquiry returned HTTP {StatusCode}", request.StatusCode);
 
                 var response = JsonConvert.DeserializeObject<NameEnquiry>(readResponse);
 
@@ -109,8 +106,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
             }
             catch (Exception ex)
             {
-                string errorMsg = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
-                _log.LogError($"Name Enquiry failed. Error: {errorMsg}");
+                _log.LogError(ex, "CafeOne name enquiry failed");
 
                 return null;
             }

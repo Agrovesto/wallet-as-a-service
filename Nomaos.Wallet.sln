@@ -13,6 +13,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Agrovesto.Backend.API", "Sh
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Agrovesto.Backend.Wallet.API", "Agrovesto.Backend.Wallet.API\Agrovesto.Backend.Wallet.API.csproj", "{63E2D4BD-10E6-4A54-B9C3-8447C8F6CB58}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{8F1A074D-0F8E-4E4E-9A57-9B0D8A2C9B11}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Agrovesto.Backend.UnitTests", "tests\Agrovesto.Backend.UnitTests\Agrovesto.Backend.UnitTests.csproj", "{7D9F13C2-55B8-4E6C-9E29-1D1E9B6C43A1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -38,10 +42,15 @@ Global
 		{63E2D4BD-10E6-4A54-B9C3-8447C8F6CB58}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{63E2D4BD-10E6-4A54-B9C3-8447C8F6CB58}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{63E2D4BD-10E6-4A54-B9C3-8447C8F6CB58}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7D9F13C2-55B8-4E6C-9E29-1D1E9B6C43A1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7D9F13C2-55B8-4E6C-9E29-1D1E9B6C43A1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7D9F13C2-55B8-4E6C-9E29-1D1E9B6C43A1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7D9F13C2-55B8-4E6C-9E29-1D1E9B6C43A1}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{DCF23C74-2FC6-4A56-BA3D-6571DF829FB7} = {FE23ADBE-994C-4EF9-8277-BBA0F69F62EC}
 		{0420D75E-D6E4-47FA-91F0-C2C6576FD088} = {FE23ADBE-994C-4EF9-8277-BBA0F69F62EC}
 		{B6991E16-00E8-4633-BE72-E9E77905B6DC} = {FE23ADBE-994C-4EF9-8277-BBA0F69F62EC}
+		{7D9F13C2-55B8-4E6C-9E29-1D1E9B6C43A1} = {8F1A074D-0F8E-4E4E-9A57-9B0D8A2C9B11}
 	EndGlobalSection
 EndGlobal

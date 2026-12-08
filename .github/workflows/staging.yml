@@ -1,0 +1,133 @@
+name: Staging deploy to EC2
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: ECR image tag to deploy.
+        required: false
+        default: dev
+        type: string
+      rollback:
+        description: Roll back to the previous EC2 deployment.
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-deployment
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'nomaos-wallet-api' }}
+  DEPLOY_DIR: /opt/nomaos
+  WALLET_CONTAINER: nomaos-wallet-api
+  WALLET_PORT: "5010"
+  CONTAINER_PORT: "8080"
+  IMAGE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.image_tag || vars.STAGING_IMAGE_TAG || 'dev' }}
+  ROLLBACK: ${{ github.event_name == 'workflow_dispatch' && inputs.rollback || false }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        if: env.ROLLBACK != 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN_STAGING }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        if: env.ROLLBACK != 'true'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Resolve immutable image digest
+        if: env.ROLLBACK != 'true'
+        id: image
+        run: |
+          set -euo pipefail
+          image_digest="$(aws ecr describe-images \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids "imageTag=${IMAGE_TAG}" \
+            --query 'imageDetails[0].imageDigest' \
+            --output text)"
+
+          if [[ -z "$image_digest" || "$image_digest" == "None" ]]; then
+            echo "Image tag ${IMAGE_TAG} was not found in ECR repository ${ECR_REPOSITORY}." >&2
+            exit 1
+          fi
+
+          echo "wallet_image=${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}@${image_digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Create short-lived ECR login token
+        if: env.ROLLBACK != 'true'
+        id: ecr-token
+        run: |
+          set -euo pipefail
+          token="$(aws ecr get-login-password --region "$AWS_REGION")"
+          echo "::add-mask::$token"
+          echo "ECR_PASSWORD=$token" >> "$GITHUB_ENV"
+          echo "ECR_REGISTRY=${{ steps.ecr.outputs.registry }}" >> "$GITHUB_ENV"
+
+      - name: Prepare EC2 deployment directory
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: ${{ secrets.EC2_SSH_PORT || 22 }}
+          script: |
+            set -euo pipefail
+            sudo mkdir -p /opt/nomaos/scripts
+            sudo chown -R "$USER":"$USER" /opt/nomaos
+
+      - name: Copy EC2 deployment scripts
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: ${{ secrets.EC2_SSH_PORT || 22 }}
+          source: "scripts/ec2/*"
+          target: /opt/nomaos/scripts/
+          overwrite: true
+
+      - name: Deploy or roll back on EC2
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          WALLET_IMAGE: ${{ steps.image.outputs.wallet_image }}
+          ECR_PASSWORD: ${{ env.ECR_PASSWORD }}
+          ECR_REGISTRY: ${{ env.ECR_REGISTRY }}
+          ROLLBACK: ${{ env.ROLLBACK }}
+          DEPLOY_DIR: ${{ env.DEPLOY_DIR }}
+          WALLET_CONTAINER: ${{ env.WALLET_CONTAINER }}
+          WALLET_PORT: ${{ env.WALLET_PORT }}
+          CONTAINER_PORT: ${{ env.CONTAINER_PORT }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: ${{ secrets.EC2_SSH_PORT || 22 }}
+          envs: WALLET_IMAGE,ECR_PASSWORD,ECR_REGISTRY,ROLLBACK,DEPLOY_DIR,WALLET_CONTAINER,WALLET_PORT,CONTAINER_PORT
+          script: |
+            set -euo pipefail
+            chmod +x /opt/nomaos/scripts/deploy.sh /opt/nomaos/scripts/rollback.sh
+
+            if [[ "$ROLLBACK" == "true" ]]; then
+              bash /opt/nomaos/scripts/rollback.sh
+            else
+              printf '%s' "$ECR_PASSWORD" | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+              bash /opt/nomaos/scripts/deploy.sh
+            fi

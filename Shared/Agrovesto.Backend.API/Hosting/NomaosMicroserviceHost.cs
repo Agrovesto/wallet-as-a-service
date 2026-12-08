@@ -1,12 +1,11 @@
 using Agrovesto.Backend.API.Controllers;
 using Agrovesto.Backend.API.Extensions;
+using Agrovesto.Backend.API.Observability;
 using Agrovesto.Backend.Infrastructure;
 using Agrovesto.Backend.Infrastructure.DB;
 using Agrovesto.Backend.Infrastructure.Entities.Common;
 using Agrovesto.Backend.Infrastructure.ExternalServices.Outbox;
 using Agrovesto.Backend.Infrastructure.Logic.Services;
-using Amazon;
-using Amazon.SimpleNotificationService;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
@@ -32,6 +31,33 @@ public static class NomaosMicroserviceHost
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.Configuration.AddEnvironmentVariables(prefix: "NOMAOS_");
+        var legacyVaultAddress = Environment.GetEnvironmentVariable("VAULT_ADDR");
+        var legacyVaultRoleId = Environment.GetEnvironmentVariable("VAULT_ROLE_ID");
+        var legacyVaultSecretId = Environment.GetEnvironmentVariable("VAULT_SECRET_ID");
+        if (!builder.Environment.IsDevelopment()
+            && !string.IsNullOrWhiteSpace(legacyVaultAddress)
+            && !string.IsNullOrWhiteSpace(legacyVaultRoleId)
+            && !string.IsNullOrWhiteSpace(legacyVaultSecretId))
+        {
+            var hasCurrentVaultCredentials =
+                !string.IsNullOrWhiteSpace(builder.Configuration["Vault:Address"])
+                && !string.IsNullOrWhiteSpace(builder.Configuration["Vault:RoleId"])
+                && !string.IsNullOrWhiteSpace(builder.Configuration["Vault:SecretId"]);
+
+            if (!builder.Configuration.GetValue<bool>("Vault:Enabled") || !hasCurrentVaultCredentials)
+            {
+                builder.Configuration["Vault:Enabled"] = "true";
+                if (string.IsNullOrWhiteSpace(builder.Configuration["Vault:Address"]))
+                    builder.Configuration["Vault:Address"] = legacyVaultAddress;
+                if (string.IsNullOrWhiteSpace(builder.Configuration["Vault:RoleId"]))
+                    builder.Configuration["Vault:RoleId"] = legacyVaultRoleId;
+                if (string.IsNullOrWhiteSpace(builder.Configuration["Vault:SecretId"]))
+                    builder.Configuration["Vault:SecretId"] = legacyVaultSecretId;
+            }
+        }
+        builder.Configuration.AddNomaosVault();
+        builder.AddNomaosSerilog(serviceName);
+        builder.AddNomaosOpenTelemetry(serviceName);
 
         var allowedControllers = controllerTypeNames.ToHashSet(StringComparer.Ordinal);
         builder.Services.AddDbContext<DataContext>(options =>
@@ -47,6 +73,10 @@ public static class NomaosMicroserviceHost
             .AddEntityFrameworkStores<DataContext>()
             .AddDefaultTokenProviders();
 
+        var jwtKey = builder.Configuration["Jwt:Key"];
+        if (string.IsNullOrWhiteSpace(jwtKey))
+            throw new InvalidOperationException("Jwt:Key must be configured.");
+
         builder.Services
             .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(options =>
@@ -59,9 +89,7 @@ public static class NomaosMicroserviceHost
                     ValidateIssuerSigningKey = true,
                     ValidAudience = builder.Configuration["Jwt:Audience"],
                     ValidIssuer = builder.Configuration["Jwt:Issuer"],
-                    IssuerSigningKey = new SymmetricSecurityKey(
-                        Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]
-                            ?? throw new InvalidOperationException("Jwt:Key must be configured."))),
+                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
                     RoleClaimType = "Roles"
                 };
                 options.Events = new JwtBearerEvents
@@ -88,12 +116,10 @@ public static class NomaosMicroserviceHost
         builder.Services.AddAppServices(builder.Configuration);
         builder.Services.RemoveAll<IHostedService>();
         builder.Services.Configure<OutboxOptions>(options => options.Source = serviceName);
-        builder.Services.AddDefaultAWSOptions(builder.Configuration.GetAWSOptions());
-        builder.Services.AddAWSService<IAmazonSimpleNotificationService>();
+        builder.Services.AddNomaosAws(builder.Configuration);
         builder.Services.AddHostedService<SnsOutboxDispatcher>();
         builder.Services.AddHttpClient();
-        builder.Services.AddHealthChecks()
-            .AddDbContextCheck<DataContext>("database", tags: ["database", "critical"]);
+        builder.Services.AddNomaosHealthChecks();
 
         builder.Services.AddControllers()
             .AddApplicationPart(typeof(BaseController).Assembly)
@@ -103,6 +129,8 @@ public static class NomaosMicroserviceHost
             })
             .AddMvcOptions(options =>
             {
+                options.Filters.Add<ApiMetricsFilter>();
+
                 if (actionAllowLists is not null)
                 {
                     options.Conventions.Add(new AllowedActionConvention(actionAllowLists));
@@ -132,6 +160,7 @@ public static class NomaosMicroserviceHost
 
         var app = builder.Build();
         app.Logger.LogInformation("Starting {ServiceName}", serviceName);
+        app.UseNomaosRequestLogging();
         app.UseMiddleware<GlobalExceptionMiddleware>();
         app.UseSwagger();
         app.UseSwaggerUI();
@@ -139,7 +168,7 @@ public static class NomaosMicroserviceHost
         app.UseCors();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.MapHealthChecks("/health");
+        app.MapNomaosHealthChecks(serviceName);
         app.MapGet("/", () => Results.Ok(new { service = serviceName, status = "healthy" }))
             .AllowAnonymous();
         app.MapControllers();
