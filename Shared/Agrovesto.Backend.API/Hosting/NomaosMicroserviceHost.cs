@@ -1,5 +1,6 @@
 using Agrovesto.Backend.API.Controllers;
 using Agrovesto.Backend.API.Extensions;
+using Agrovesto.Backend.API.HealthChecks;
 using Agrovesto.Backend.Infrastructure;
 using Agrovesto.Backend.Infrastructure.DB;
 using Agrovesto.Backend.Infrastructure.Entities.Common;
@@ -13,6 +14,7 @@ using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -85,6 +87,28 @@ public static class NomaosMicroserviceHost
                 };
             });
 
+        // Process facts (name, version, start time) used by /health and /health/uptime.
+        // Registered as an instance so uptime is measured from host construction.
+        builder.Services.AddSingleton(new ServiceRuntimeInfo(serviceName));
+
+        // Distributed cache. Several wallet dependencies resolve IDistributedCache -
+        // CafeOneWalletService (bank-list cache), FarmerRepository, MembershipRepository and the
+        // rate limiter - but only the monolith's Program.cs registered one, so those
+        // dependencies failed to activate in the microservices. Redis when configured, an
+        // in-process cache otherwise (local dev and tests), never nothing.
+        var redisConnectionString = builder.Configuration["Redis:ConnectionString"];
+        var usesRedisCache = !string.IsNullOrWhiteSpace(redisConnectionString);
+
+        if (usesRedisCache)
+        {
+            builder.Services.AddStackExchangeRedisCache(options =>
+                options.Configuration = redisConnectionString);
+        }
+        else
+        {
+            builder.Services.AddDistributedMemoryCache();
+        }
+
         builder.Services.AddAppServices(builder.Configuration);
         builder.Services.RemoveAll<IHostedService>();
         builder.Services.Configure<OutboxOptions>(options => options.Source = serviceName);
@@ -92,8 +116,19 @@ public static class NomaosMicroserviceHost
         builder.Services.AddAWSService<IAmazonSimpleNotificationService>();
         builder.Services.AddHostedService<SnsOutboxDispatcher>();
         builder.Services.AddHttpClient();
+        // Every check is tagged "ready" so /health/ready reflects the full serving path.
+        // The database and required configuration are fatal; the cache is only degraded,
+        // because the wallet keeps serving without it.
         builder.Services.AddHealthChecks()
-            .AddDbContextCheck<DataContext>("database", tags: ["database", "critical"]);
+            .AddDbContextCheck<DataContext>("sqlserver", tags: ["ready", "database", "critical"])
+            .AddCheck<DistributedCacheHealthCheck>(
+                "distributed-cache",
+                failureStatus: HealthStatus.Degraded,
+                tags: ["ready", "cache"])
+            .AddCheck<RequiredConfigurationHealthCheck>(
+                "configuration",
+                failureStatus: HealthStatus.Unhealthy,
+                tags: ["ready", "configuration", "critical"]);
 
         builder.Services.AddControllers()
             .AddApplicationPart(typeof(BaseController).Assembly)
@@ -139,8 +174,26 @@ public static class NomaosMicroserviceHost
         app.UseCors();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.MapHealthChecks("/health");
-        app.MapGet("/", () => Results.Ok(new { service = serviceName, status = "healthy" }))
+        if (!usesRedisCache)
+        {
+            app.Logger.LogWarning(
+                "Redis:ConnectionString is not configured for {ServiceName}; falling back to an in-process " +
+                "distributed cache. Acceptable for a single instance in local development, but cache state " +
+                "will not be shared between instances.",
+                serviceName);
+        }
+
+        // /health/live, /health/ready, /health (full report) and /health/uptime.
+        app.MapServiceHealth(serviceName);
+
+        app.MapGet("/", (ServiceRuntimeInfo runtime) => Results.Ok(new
+            {
+                service = runtime.ServiceName,
+                status = "healthy",
+                version = runtime.Version,
+                startedAtUtc = runtime.StartedAt,
+                uptimeSeconds = Math.Round(runtime.Uptime.TotalSeconds, 1)
+            }))
             .AllowAnonymous();
         app.MapControllers();
 
