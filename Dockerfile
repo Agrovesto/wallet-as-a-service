@@ -60,9 +60,11 @@ RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
         /tmp/publish.log || cat /tmp/publish.log; \
       # Emit the raw failures as GitHub annotations: buildx truncates this \
       # step's stderr, which hides the root cause on red PR runs. \
-      grep -E 'error [A-Z]+[0-9]+' /tmp/publish.log | head -n 40 \
-        | sed -E 's#^(.*/)?([^/:]+):([0-9]+)?:? ?(error .*)#::error file=\2,line=\3::\4#' || true; \
-      grep -E 'error [A-Z]+[0-9]+' /tmp/publish.log | head -n 40 || true; \
+      # Publish failures are usually warnings-as-errors (MSB3277, NU1605, ...);
+      # print the first few verbatim lines so buildx's truncation still shows them.
+      grep -E 'error [A-Z]+[0-9]+' /tmp/publish.log | head -n 8 | cut -c1-2000 || true; \
+      echo "=== PUBLISH LOG TAIL ==="; \
+      tail -n 30 /tmp/publish.log | cut -c1-2000 || true; \
       exit "$rc"; \
     fi
 
