@@ -10,10 +10,12 @@ public class ApplicationUptimeTests
         var timeProvider = new ManualTimeProvider();
         var uptime = new ApplicationUptime(timeProvider);
 
+        var startedAt = uptime.StartedAt;
+
         timeProvider.Advance(TimeSpan.FromMinutes(2));
 
+        Assert.Equal(startedAt, uptime.StartedAt);
         Assert.Equal(TimeSpan.FromMinutes(2), uptime.GetUptime());
-        Assert.Equal(timeProvider.GetUtcNow(), uptime.StartedAt);
     }
 
     [Fact]

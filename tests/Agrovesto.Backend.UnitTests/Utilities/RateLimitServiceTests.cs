@@ -29,55 +29,59 @@ public class RateLimitServiceTests
     [Fact]
     public async Task IsRateLimitedAsync_StoresFirstAttempt()
     {
-        _cache.Setup(x => x.GetStringAsync("otp:user-1", It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string)null!);
-        _cache.Setup(x => x.SetStringAsync(
+        _cache.Setup(x => x.GetAsync("otp:user-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((byte[])null!);
+        _cache.Setup(x => x.SetAsync(
                 "otp:user-1",
-                "1",
-                It.IsAny<DistributedCacheEntryOptions>()))
+                It.IsAny<byte[]>(),
+                It.IsAny<DistributedCacheEntryOptions>(),
+                It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         await _service.IsRateLimitedAsync("user-1", RateLimitType.OTP);
 
-        _cache.Verify(x => x.SetStringAsync(
+        _cache.Verify(x => x.SetAsync(
             "otp:user-1",
-            "1",
+            It.Is<byte[]>(value => System.Text.Encoding.UTF8.GetString(value) == "1"),
             It.Is<DistributedCacheEntryOptions>(options =>
-                options.AbsoluteExpiration > DateTimeOffset.UtcNow.AddMinutes(9))), Times.Once);
+                options.AbsoluteExpiration > DateTimeOffset.UtcNow.AddMinutes(9)),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
     public async Task IsRateLimitedAsync_IncrementsExistingAttempt()
     {
-        _cache.Setup(x => x.GetStringAsync("login:user-1", It.IsAny<CancellationToken>()))
-            .ReturnsAsync("2");
-        _cache.Setup(x => x.SetStringAsync(
+        _cache.Setup(x => x.GetAsync("login:user-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(System.Text.Encoding.UTF8.GetBytes("2"));
+        _cache.Setup(x => x.SetAsync(
                 "login:user-1",
-                "3",
-                It.IsAny<DistributedCacheEntryOptions>()))
+                It.IsAny<byte[]>(),
+                It.IsAny<DistributedCacheEntryOptions>(),
+                It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         await _service.IsRateLimitedAsync("user-1", RateLimitType.LOGIN);
 
-        _cache.Verify(x => x.SetStringAsync(
+        _cache.Verify(x => x.SetAsync(
             "login:user-1",
-            "3",
-            It.IsAny<DistributedCacheEntryOptions>()), Times.Once);
+            It.Is<byte[]>(value => System.Text.Encoding.UTF8.GetString(value) == "3"),
+            It.IsAny<DistributedCacheEntryOptions>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
     public async Task IsRateLimitedAsync_Throws_WhenLimitIsReached()
     {
-        _cache.Setup(x => x.GetStringAsync("otp:user-1", It.IsAny<CancellationToken>()))
-            .ReturnsAsync("3");
+        _cache.Setup(x => x.GetAsync("otp:user-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(System.Text.Encoding.UTF8.GetBytes("3"));
 
         await Assert.ThrowsAsync<BaseException>(() =>
             _service.IsRateLimitedAsync("user-1", RateLimitType.OTP));
 
-        _cache.Verify(x => x.SetStringAsync(
+        _cache.Verify(x => x.SetAsync(
             It.IsAny<string>(),
-            It.IsAny<string>(),
-            It.IsAny<DistributedCacheEntryOptions>()), Times.Never);
+            It.IsAny<byte[]>(),
+            It.IsAny<DistributedCacheEntryOptions>(),
+            It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

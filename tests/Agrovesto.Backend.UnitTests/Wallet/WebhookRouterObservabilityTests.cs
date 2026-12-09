@@ -1,9 +1,12 @@
 ﻿using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Agrovesto.Backend.Core.Interfaces.Managers;
 using Agrovesto.Backend.Core.Interfaces.Services;
+using Agrovesto.Backend.Core.Models.Businesses.Wallets;
 using Agrovesto.Backend.Core.Models.Common;
 using Agrovesto.Backend.Core.Observability;
 using Agrovesto.Backend.Infrastructure.ExternalServices.BGService;
+using Agrovesto.Backend.Infrastructure.V2.Internal;
 using Microsoft.AspNetCore.Http;
 using Moq;
 
@@ -38,11 +41,11 @@ public class WebhookRouterObservabilityTests
         };
         listener.SetMeasurementEventCallback<long>((instrument, measurement, tags, state) =>
         {
-            var provider = tags.FirstOrDefault(tag => tag.Key == "provider").Value?.ToString();
+            var provider = tags.ToArray().FirstOrDefault(tag => tag.Key == "provider").Value?.ToString();
             if (provider != "metrics-router-provider")
                 return;
 
-            var outcome = tags.FirstOrDefault(tag => tag.Key == "outcome").Value?.ToString();
+            var outcome = tags.ToArray().FirstOrDefault(tag => tag.Key == "outcome").Value?.ToString();
             measurements.Add((outcome ?? "unknown", provider));
         });
         listener.Start();

@@ -2,9 +2,9 @@ name: Dev - Scan, Test, Build & Push
 
 on:
   pull_request:
-    branches: [dev]
+    branches: [dev, devops]
   push:
-    branches: [dev]
+    branches: [dev, devops]
 
   workflow_dispatch:
 
@@ -16,15 +16,16 @@ permissions:
   contents: read
   checks: write
   pull-requests: read
+  issues: write
 
 env:
   AWS_REGION: eu-west-1
   ECR_REPOSITORY: agrovesto-dev-wallet
   APP_NAME: wallet-api
-  DOTNET_VERSION: 8.0.x
-  DOTNET_SDK_VERSION: 8.0.423
+  DOTNET_VERSION: 8.0.425
+  DOTNET_SDK_VERSION: 8.0.425
   SOLUTION_PATH: Nomaos.Wallet.sln
-  TEST_PROJECT: tests/Agrovesto.Backend.UnitTests/Agrovesto.Backend.UnitsTests.csproj
+  TEST_PROJECT: tests/Agrovesto.Backend.UnitTests/Agrovesto.Backend.UnitTests.csproj
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
@@ -80,6 +81,10 @@ jobs:
         with:
           directory: .
           framework: dockerfile,github_actions,terraform,kubernetes
+          # CKV_GHA_7 flags any workflow_dispatch input. The staging release
+          # workflow intentionally takes `action` (deploy|rollback) and
+          # `image_tag`, validated by staging-deploy.sh, so skip that check there.
+          skip_check: CKV_GHA_7
           soft_fail: false
           quiet: true
           output_format: cli
@@ -170,6 +175,11 @@ jobs:
     runs-on: ubuntu-latest
     environment: secops
     timeout-minutes: 30
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+      issues: write
     env:
       SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -218,14 +228,38 @@ jobs:
 
       - name: Test with coverage
         id: tests
+        shell: bash
         run: |
+          set +e
           dotnet test "${{ env.TEST_PROJECT }}" -c Release --no-build \
             --logger "trx;LogFileName=test-results.trx" \
+            --logger "console;verbosity=normal" \
             --collect:"XPlat Code Coverage" \
             --results-directory ./coverage \
             -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+          status=$?
+          set -e
+
+          {
+            echo "## Test results"
+            python3 .github/scripts/summarise-failed-tests.py || true
+          } > /tmp/test-summary.md
+          cat /tmp/test-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+          if [ $status -ne 0 ] && [ "${{ github.event_name }}" = "pull_request" ]; then
+            gh pr comment "${{ github.event.pull_request.number }}" \
+              --body-file /tmp/test-summary.md --edit-last --create-if-none \
+              2>/dev/null || true
+          fi
+
+          exit $status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: SonarQube begin
         shell: bash
+        # SonarQube is opt-in: the scan only runs when the Sonar secrets are
+        # configured for this repository/environment.
+        if: ${{ env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         run: |
           VERSION="$(dotnet msbuild Shared/Agrovesto.Backend.API/Agrovesto.Backend.API.csproj \
             -getProperty:Version 2>/dev/null || true)"
@@ -241,10 +275,12 @@ jobs:
             /d:sonar.exclusions="**/bin/**,**/obj/**,**/Migrations/**,**/*.md,**/wwwroot/**" \
             /d:sonar.coverage.exclusions="**/*Tests/**,**/Program.cs,**/Startup.cs"
       - name: SonarQube end
+        if: ${{ env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         run: dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}"
 
       - name: Check Sonar Quality Gate
         id: check_quality_gate
+        if: ${{ env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         uses: sonarsource/sonarqube-quality-gate-action@cf038b0e0cdecfa9e56c198bbb7d21d751d62c3b # v1.2.0
         timeout-minutes: 5
         with:
@@ -264,6 +300,17 @@ jobs:
           fail-on-empty: true
           fail-on-error: true
 
+      # Surface the failing test names in the job summary so a red run is
+      # diagnosable without downloading artifacts.
+      - name: Summarise failed tests
+        if: always() && steps.tests.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "## ❌ Failing tests" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/scripts/summarise-failed-tests.py >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
   # =========================================================================
   # PR: Build image + Trivy image scan (NO PUSH)
   # =========================================================================
@@ -272,6 +319,9 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
 
@@ -291,6 +341,32 @@ jobs:
           cache-from: type=gha,scope=amd64
           cache-to: type=gha,scope=amd64,mode=max
 
+      - name: Diagnose image build failure
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          docker buildx build --progress=plain --platform linux/amd64 \
+            --build-arg COMMIT_SHA="${{ github.sha }}" --provenance=false \
+            --load -t "${APP_NAME}:diag" . > /tmp/diag.log 2>&1
+          rc=$?
+          {
+            echo "<!-- wallet-image-diagnostics -->"
+            echo "## Docker build diagnostics (exit $rc)"
+            echo '```'
+            grep -nE 'error [A-Z]+[0-9]+|ERROR:|failed to' /tmp/diag.log | tail -n 8 | cut -c1-600
+            echo '--- tail ---'
+            tail -n 15 /tmp/diag.log | cut -c1-600
+            echo '```'
+          } > /tmp/diag.md
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            gh pr comment "${{ github.event.pull_request.number }}" \
+              --body-file /tmp/diag.md --edit-last 2>/dev/null || true
+          else
+            cat /tmp/diag.md
+          fi
       - name: Trivy image scan (gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -330,7 +406,7 @@ jobs:
   # =========================================================================
   build-and-push:
     name: 🚀 Build & Push to ECR (dev account)
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: dev

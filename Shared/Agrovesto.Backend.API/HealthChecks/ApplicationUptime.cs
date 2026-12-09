@@ -11,6 +11,8 @@ public sealed class ApplicationUptime : IApplicationUptime
 {
     private readonly TimeProvider _timeProvider;
 
+    public DateTimeOffset StartedAt { get; }
+
     public ApplicationUptime(TimeProvider timeProvider)
     {
         _timeProvider = timeProvider;
