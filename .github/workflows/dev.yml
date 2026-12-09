@@ -81,6 +81,10 @@ jobs:
         with:
           directory: .
           framework: dockerfile,github_actions,terraform,kubernetes
+          # CKV_GHA_7 flags any workflow_dispatch input. The staging release
+          # workflow intentionally takes `action` (deploy|rollback) and
+          # `image_tag`, validated by staging-deploy.sh, so skip that check there.
+          skip_check: CKV_GHA_7
           soft_fail: false
           quiet: true
           output_format: cli
@@ -253,6 +257,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: SonarQube begin
         shell: bash
+        # SonarQube is opt-in: the scan only runs when the Sonar secrets are
+        # configured for this repository/environment.
+        if: ${{ env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         run: |
           VERSION="$(dotnet msbuild Shared/Agrovesto.Backend.API/Agrovesto.Backend.API.csproj \
             -getProperty:Version 2>/dev/null || true)"
@@ -268,10 +275,12 @@ jobs:
             /d:sonar.exclusions="**/bin/**,**/obj/**,**/Migrations/**,**/*.md,**/wwwroot/**" \
             /d:sonar.coverage.exclusions="**/*Tests/**,**/Program.cs,**/Startup.cs"
       - name: SonarQube end
+        if: ${{ env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         run: dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}"
 
       - name: Check Sonar Quality Gate
         id: check_quality_gate
+        if: ${{ env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         uses: sonarsource/sonarqube-quality-gate-action@cf038b0e0cdecfa9e56c198bbb7d21d751d62c3b # v1.2.0
         timeout-minutes: 5
         with:
