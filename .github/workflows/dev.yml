@@ -329,21 +329,22 @@ jobs:
           cache-from: type=gha,scope=amd64
           cache-to: type=gha,scope=amd64,mode=max
 
-      # buildx truncates the failing RUN step, so capture the full docker build
-      # output into the job summary (which is readable through the API).
+      # buildx truncates the failing RUN step, so reproduce the exact same
+      # build through buildx and surface the error as annotations.
       - name: Diagnose image build failure
         if: failure()
         shell: bash
         run: |
           set +e
-          {
-            echo "## Docker build output (tail)"
-            echo '```'
-            docker build --progress=plain \
-              --build-arg COMMIT_SHA="${{ github.sha }}" \
-              -t "${APP_NAME}:diag" . 2>&1 | tail -n 120
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          docker buildx build \
+            --progress=plain \
+            --platform linux/amd64 \
+            --build-arg COMMIT_SHA="${{ github.sha }}" \
+            --provenance=false \
+            -t "${APP_NAME}:diag" . > /tmp/diag.log 2>&1
+          rc=$?
+          echo "diagnose exit code: $rc"
+          grep -nE 'error|ERROR|failed|not found|denied' /tmp/diag.log | tail -n 20
           exit 0
 
       - name: Trivy image scan (gate)
