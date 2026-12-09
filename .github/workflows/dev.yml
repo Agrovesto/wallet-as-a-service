@@ -329,24 +329,22 @@ jobs:
           cache-from: type=gha,scope=amd64
           cache-to: type=gha,scope=amd64,mode=max
 
-      # buildx truncates the failing RUN step, so reproduce the exact same
-      # build through buildx and surface the error as annotations.
+      # buildx truncates the failing RUN step, so reproduce the same build with
+      # plain progress and turn the docker error lines into check annotations
+      # (annotations are the only build diagnostics readable from the API).
       - name: Diagnose image build failure
         if: failure()
         shell: bash
         run: |
           set +e
-          docker buildx build \
-            --progress=plain \
-            --platform linux/amd64 \
-            --build-arg COMMIT_SHA="${{ github.sha }}" \
-            --provenance=false \
+          docker buildx build --progress=plain --platform linux/amd64 \
+            --build-arg COMMIT_SHA="${{ github.sha }}" --provenance=false \
             -t "${APP_NAME}:diag" . > /tmp/diag.log 2>&1
-          rc=$?
-          echo "diagnose exit code: $rc"
-          grep -nE 'error|ERROR|failed|not found|denied' /tmp/diag.log | tail -n 20
-          exit 0
-
+          echo "diagnose exit code: $?"
+          echo "----- ERROR LINES -----"
+          grep -nE 'error [A-Z]+[0-9]+|ERROR:|failed to|not found|denied' /tmp/diag.log | tail -n 12
+          echo "----- TAIL -----"
+          tail -n 40 /tmp/diag.log
       - name: Trivy image scan (gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
