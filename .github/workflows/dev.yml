@@ -329,6 +329,30 @@ jobs:
           cache-from: type=gha,scope=amd64
           cache-to: type=gha,scope=amd64,mode=max
 
+      # If the image build fails, reproduce the publish locally so the real
+      # error is visible in the annotation (buildx truncates the RUN output).
+      - name: Diagnose publish failure
+        if: failure()
+        shell: bash
+        run: |
+          if ! command -v dotnet >/dev/null 2>&1; then
+            echo "dotnet not available on runner; skipping diagnosis"
+            exit 0
+          fi
+          set -euo pipefail
+          cat > global.json <<'EOF'
+          {
+            "sdk": {
+              "version": "${{ env.DOTNET_SDK_VERSION }}",
+              "rollForward": "latestPatch"
+            }
+          }
+          EOF
+          dotnet restore Agrovesto.Backend.Wallet.API/Agrovesto.Backend.Wallet.API.csproj || true
+          dotnet publish Agrovesto.Backend.Wallet.API/Agrovesto.Backend.Wallet.API.csproj \
+            -c Release -o /tmp/publish --no-restore \
+            /p:UseAppHost=false /p:DebugType=None /p:DebugSymbols=false 2>&1 | tail -n 40 || true
+
       - name: Trivy image scan (gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
