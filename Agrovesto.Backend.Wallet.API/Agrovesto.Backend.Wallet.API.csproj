@@ -3,7 +3,17 @@
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!--
+      Agrovesto.Backend.API is a Web SDK project referenced by this host, so its
+      appsettings*.json files are also copied to the publish output. This host
+      ships byte-identical copies, which made `dotnet publish` fail the image
+      build with NETSDK1152 (duplicate publish output paths). The duplication is
+      intentional and harmless here, so allow it; the first item wins and both
+      copies have the same content.
+    -->
+    <ErrorOnDuplicatePublishOutputFiles>false</ErrorOnDuplicatePublishOutputFiles>
   </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Shared\Agrovesto.Backend.API\Agrovesto.Backend.API.csproj" />
   </ItemGroup>
