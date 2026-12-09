@@ -171,7 +171,9 @@ jobs:
   # =========================================================================
   sonarqube-sast:
     name: 🧪 Tests + SonarQube SAST
-    if: github.event_name == 'pull_request'
+    # Runs on PRs and on push/workflow_dispatch, so a push to dev/devops is
+    # built and tested before build-and-push is allowed to publish an image.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     environment: secops
     timeout-minutes: 30
@@ -236,13 +238,29 @@ jobs:
             --logger "console;verbosity=normal" \
             --collect:"XPlat Code Coverage" \
             --results-directory ./coverage \
-            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover \
+            > /tmp/dotnet-test.log 2>&1
           status=$?
           set -e
+          tail -n 40 /tmp/dotnet-test.log
 
           {
             echo "## Test results"
             python3 .github/scripts/summarise-failed-tests.py || true
+            if [ $status -ne 0 ]; then
+              echo
+              echo "### dotnet test output (exit $status)"
+              echo '```'
+              # Surface runner/collection errors, which produce no failing test.
+              grep -nE 'error|Error|failed|Failed|No test|exception|Exception' /tmp/dotnet-test.log | tail -n 20 | cut -c1-500
+              echo '```'
+              echo '<details><summary>tail</summary>'
+              echo
+              echo '```'
+              tail -n 25 /tmp/dotnet-test.log | cut -c1-500
+              echo '```'
+              echo '</details>'
+            fi
           } > /tmp/test-summary.md
           cat /tmp/test-summary.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -259,7 +277,7 @@ jobs:
         shell: bash
         # SonarQube is opt-in: the scan only runs when the Sonar secrets are
         # configured for this repository/environment.
-        if: ${{ env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
+        if: ${{ github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         run: |
           VERSION="$(dotnet msbuild Shared/Agrovesto.Backend.API/Agrovesto.Backend.API.csproj \
             -getProperty:Version 2>/dev/null || true)"
@@ -275,12 +293,12 @@ jobs:
             /d:sonar.exclusions="**/bin/**,**/obj/**,**/Migrations/**,**/*.md,**/wwwroot/**" \
             /d:sonar.coverage.exclusions="**/*Tests/**,**/Program.cs,**/Startup.cs"
       - name: SonarQube end
-        if: ${{ env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
+        if: ${{ github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         run: dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}"
 
       - name: Check Sonar Quality Gate
         id: check_quality_gate
-        if: ${{ env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
+        if: ${{ github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         uses: sonarsource/sonarqube-quality-gate-action@cf038b0e0cdecfa9e56c198bbb7d21d751d62c3b # v1.2.0
         timeout-minutes: 5
         with:
@@ -406,7 +424,10 @@ jobs:
   # =========================================================================
   build-and-push:
     name: 🚀 Build & Push to ECR (dev account)
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # Gate the push behind a green test job. Without `needs`, a failing build or
+    # test run did not stop an image from being published.
+    needs: [sonarqube-sast]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.sonarqube-sast.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: dev
@@ -422,7 +443,21 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check dev AWS role is configured
+        id: aws_role
+        shell: bash
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ -n "${ROLE_ARN}" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::AWS_DEPLOY_ROLE_ARN is not configured; skipping the ECR build and push."
+          fi
+
       - name: Configure AWS credentials (dev account)
+        if: steps.aws_role.outputs.configured == 'true'
         uses: aws-actions/configure-aws-credentials@8df5847569e6427dd6c4fb1cf565c83acfa8afa7 # v6.0.0
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
