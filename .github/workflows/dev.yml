@@ -344,6 +344,7 @@ jobs:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
 
       - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
+        if: steps.aws_role.outputs.configured == 'true'
 
       - name: Build image (load only)
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
@@ -464,6 +465,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Ensure ECR repository exists (keep last 3)
+        if: steps.aws_role.outputs.configured == 'true'
         run: |
           if ! aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1; then
             aws ecr create-repository --repository-name "$ECR_REPOSITORY" >/dev/null
@@ -478,10 +480,12 @@ jobs:
           }' >/dev/null
 
       - name: Login to ECR
+        if: steps.aws_role.outputs.configured == 'true'
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@f2e9fc6c2b355c1890b65e6f6f0e2ac3e6e22f78 # v2.1.2
 
       - name: Build metadata
+        if: steps.aws_role.outputs.configured == 'true'
         id: meta
         env:
           GH_TOKEN: ${{ github.token }}
@@ -516,8 +520,10 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
+        if: steps.aws_role.outputs.configured == 'true'
 
       - name: Build, tag, and push image
+        if: steps.aws_role.outputs.configured == 'true'
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
         with:
           context: .
@@ -542,6 +548,7 @@ jobs:
           cache-to: type=gha,scope=amd64,mode=max
 
       - name: Trivy scan on pushed image
+        if: steps.aws_role.outputs.configured == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.short_sha }}
@@ -551,6 +558,7 @@ jobs:
           severity: "HIGH,CRITICAL"
 
       - name: Summary
+        if: steps.aws_role.outputs.configured == 'true'
         run: |
           {
             echo "## ✅ Image Pushed to dev ECR"
