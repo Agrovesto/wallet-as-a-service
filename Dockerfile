@@ -58,10 +58,6 @@ RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
       grep -n -i -E -C 3 \
         'error CS|error NU|error MSB|error NETSDK|: error |Exception|license' \
         /tmp/publish.log || cat /tmp/publish.log; \
-      # buildx truncates this step's output, so keep the diagnostics short.
-      grep -E 'error [A-Z]+[0-9]+' /tmp/publish.log | head -n 8 | cut -c1-1500 || true; \
-      echo "=== PUBLISH LOG TAIL ==="; \
-      tail -n 20 /tmp/publish.log | cut -c1-1500 || true; \
       exit "$rc"; \
     fi
 

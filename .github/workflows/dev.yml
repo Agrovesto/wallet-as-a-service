@@ -341,9 +341,6 @@ jobs:
           cache-from: type=gha,scope=amd64
           cache-to: type=gha,scope=amd64,mode=max
 
-      # buildx truncates the failing RUN step, so reproduce the same build with
-      # plain progress and post the docker error to the PR (logs are otherwise
-      # not retrievable from the API on this repo).
       - name: Diagnose image build failure
         if: failure()
         shell: bash
@@ -359,9 +356,9 @@ jobs:
             echo "<!-- wallet-image-diagnostics -->"
             echo "## Docker build diagnostics (exit $rc)"
             echo '```'
-            grep -nE 'error [A-Z]+[0-9]+|ERROR:|failed to|not found|denied' /tmp/diag.log | tail -n 12
+            grep -nE 'error [A-Z]+[0-9]+|ERROR:|failed to' /tmp/diag.log | tail -n 8 | cut -c1-600
             echo '--- tail ---'
-            tail -n 25 /tmp/diag.log
+            tail -n 15 /tmp/diag.log | cut -c1-600
             echo '```'
           } > /tmp/diag.md
           if [ "${{ github.event_name }}" = "pull_request" ]; then
