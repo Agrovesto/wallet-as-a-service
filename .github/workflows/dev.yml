@@ -238,13 +238,29 @@ jobs:
             --logger "console;verbosity=normal" \
             --collect:"XPlat Code Coverage" \
             --results-directory ./coverage \
-            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover \
+            > /tmp/dotnet-test.log 2>&1
           status=$?
           set -e
+          tail -n 40 /tmp/dotnet-test.log
 
           {
             echo "## Test results"
             python3 .github/scripts/summarise-failed-tests.py || true
+            if [ $status -ne 0 ]; then
+              echo
+              echo "### dotnet test output (exit $status)"
+              echo '```'
+              # Surface runner/collection errors, which produce no failing test.
+              grep -nE 'error|Error|failed|Failed|No test|exception|Exception' /tmp/dotnet-test.log | tail -n 20 | cut -c1-500
+              echo '```'
+              echo '<details><summary>tail</summary>'
+              echo
+              echo '```'
+              tail -n 25 /tmp/dotnet-test.log | cut -c1-500
+              echo '```'
+              echo '</details>'
+            fi
           } > /tmp/test-summary.md
           cat /tmp/test-summary.md >> "$GITHUB_STEP_SUMMARY"
 
