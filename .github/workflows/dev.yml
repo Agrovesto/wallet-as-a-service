@@ -310,6 +310,9 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
 
@@ -330,21 +333,34 @@ jobs:
           cache-to: type=gha,scope=amd64,mode=max
 
       # buildx truncates the failing RUN step, so reproduce the same build with
-      # plain progress and turn the docker error lines into check annotations
-      # (annotations are the only build diagnostics readable from the API).
+      # plain progress and post the docker error to the PR (logs are otherwise
+      # not retrievable from the API on this repo).
       - name: Diagnose image build failure
         if: failure()
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
           docker buildx build --progress=plain --platform linux/amd64 \
             --build-arg COMMIT_SHA="${{ github.sha }}" --provenance=false \
-            -t "${APP_NAME}:diag" . > /tmp/diag.log 2>&1
-          echo "diagnose exit code: $?"
-          echo "----- ERROR LINES -----"
-          grep -nE 'error [A-Z]+[0-9]+|ERROR:|failed to|not found|denied' /tmp/diag.log | tail -n 12
-          echo "----- TAIL -----"
-          tail -n 40 /tmp/diag.log
+            --load -t "${APP_NAME}:diag" . > /tmp/diag.log 2>&1
+          rc=$?
+          {
+            echo "<!-- wallet-image-diagnostics -->"
+            echo "## Docker build diagnostics (exit $rc)"
+            echo '```'
+            grep -nE 'error [A-Z]+[0-9]+|ERROR:|failed to|not found|denied' /tmp/diag.log | tail -n 12
+            echo '--- tail ---'
+            tail -n 25 /tmp/diag.log
+            echo '```'
+          } > /tmp/diag.md
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            gh pr comment "${{ github.event.pull_request.number }}" \
+              --body-file /tmp/diag.md --edit-last 2>/dev/null || true
+          else
+            cat /tmp/diag.md
+          fi
       - name: Trivy image scan (gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
