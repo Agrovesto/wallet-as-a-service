@@ -1,0 +1,36 @@
+name: QA - Wallet DevOps Smoke Checks
+
+on:
+  pull_request:
+    branches: [devops]
+
+permissions:
+  contents: read
+
+jobs:
+  shell-and-workflow-syntax:
+    name: Validate deployment scripts and workflow YAML
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate staging shell scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n .github/scripts/staging-deploy.sh
+          bash -n .github/scripts/staging-ssm-command.sh
+          echo "Both staging scripts passed bash syntax validation."
+
+      - name: Validate workflow YAML syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          ruby -e 'require "yaml"; ARGV.each { |path| YAML.parse_file(path); puts "Valid YAML: #{path}" }' \
+            .github/workflows/dev.yml \
+            .github/workflows/staging.yml \
+            .github/workflows/prod.yml
