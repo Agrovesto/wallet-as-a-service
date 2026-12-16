@@ -58,7 +58,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices
                     ? credentialsPath
                     : Path.Combine(environment.ContentRootPath, credentialsPath);
 
-                if (!File.Exists(fullCredentialsPath))
+                if (!System.IO.File.Exists(fullCredentialsPath))
                 {
                     throw new FileNotFoundException(
                         "Google Drive credentials file was not found. Configure GoogleDrive:CredentialsJson " +
