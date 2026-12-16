@@ -10,7 +10,7 @@ on:
 
 concurrency:
   group: "dev-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}"
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -250,15 +250,19 @@ jobs:
 
       - name: Test with coverage
         id: tests
+        timeout-minutes: 15
         shell: bash
         run: |
           set +e
+          mkdir -p ./coverage
           dotnet test "${{ env.TEST_PROJECT }}" -c Release --no-build \
             --logger "trx;LogFileName=test-results.trx" \
             --logger "console;verbosity=normal" \
-            --collect:"XPlat Code Coverage" \
             --results-directory ./coverage \
-            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover \
+            --blame-hang-timeout 5m \
+            -p:CollectCoverage=true \
+            -p:CoverletOutputFormat=opencover \
+            -p:CoverletOutput="${GITHUB_WORKSPACE}/coverage/coverage.opencover.xml" \
             > /tmp/dotnet-test.log 2>&1
           status=$?
           set -e
@@ -443,24 +447,35 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Validate staging release scripts and ECS task definition
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n .github/scripts/staging-deploy.sh
+          bash -n .github/scripts/staging-ssm-command.sh
+          jq -e . .github/ecs/task-definition.template.json >/dev/null
+          jq -e '.containerDefinitions | any(.name == "wallet-api")' \
+            .github/ecs/task-definition.template.json >/dev/null
+          echo "Staging scripts and wallet ECS task definition are valid."
+
       - name: Check dev AWS role is configured
         id: aws_role
         shell: bash
         env:
-          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN || secrets.AWS_ROLE_ARN_DEV }}
         run: |
           if [ -n "${ROLE_ARN}" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::AWS_DEPLOY_ROLE_ARN is not configured; skipping the ECR build and push."
+            echo "::notice::Neither AWS_DEPLOY_ROLE_ARN nor AWS_ROLE_ARN_DEV is configured; skipping the ECR build and push."
           fi
 
       - name: Configure AWS credentials (dev account)
         if: steps.aws_role.outputs.configured == 'true'
         uses: aws-actions/configure-aws-credentials@8df5847569e6427dd6c4fb1cf565c83acfa8afa7 # v6.0.0
         with:
-          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN || secrets.AWS_ROLE_ARN_DEV }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Ensure ECR repository exists (keep last 3)
