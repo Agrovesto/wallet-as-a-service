@@ -443,6 +443,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Validate staging release scripts and ECS task definition
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n .github/scripts/staging-deploy.sh
+          bash -n .github/scripts/staging-ssm-command.sh
+          jq -e . .github/ecs/task-definition.template.json >/dev/null
+          jq -e '.containerDefinitions | any(.name == "wallet-api")' \
+            .github/ecs/task-definition.template.json >/dev/null
+          echo "Staging scripts and wallet ECS task definition are valid."
+
       - name: Check dev AWS role is configured
         id: aws_role
         shell: bash
