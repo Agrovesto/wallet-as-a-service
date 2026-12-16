@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -28,7 +28,9 @@
     <PackageReference Include="AfricasTalking.NET" Version="1.2.4" />
     
     <!-- AWS SDK: Unified to stable 3.7.x -->
-    <PackageReference Include="AWSSDK.Extensions.NETCore.Setup" Version="3.7.300" />
+    <PackageReference Include="AWSSDK.Extensions.NETCore.Setup" Version="3.7.400" />
+    <!-- Required by the .NET default credential chain for EKS IRSA/web identity. -->
+    <PackageReference Include="AWSSDK.SecurityToken" Version="3.7.400.47" />
     <PackageReference Include="AWSSDK.Rekognition" Version="3.7.401" />
     <PackageReference Include="AWSSDK.S3" Version="3.7.405.11" />
     <PackageReference Include="AWSSDK.SecretsManager" Version="3.7.400.47" />

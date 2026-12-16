@@ -1,41 +1,20 @@
-﻿using Agrovesto.Backend.Core.Interfaces.Services;
-using Microsoft.Extensions.Options;
+using Agrovesto.Backend.Core.Interfaces.Services;
 using Serilog;
-using Serilog.Context;
-using Serilog.Core;
-using Serilog.Sinks.Elasticsearch;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 
 
 namespace Agrovesto.Backend.Infrastructure.ExternalServices.LoggingService
 {
+    /// <summary>
+    /// Adapts the host's Serilog logger to the legacy ILogService contract so all
+    /// application logging uses the same pipeline and request correlation.
+    /// </summary>
     public class SerilogService : ILogService
     {
-        private readonly Logger _log;
+        private readonly Serilog.ILogger _log;
 
-        public SerilogService(IOptions<SerilogServiceOptions> options)
+        public SerilogService(Serilog.ILogger logger)
         {
-            var elasticUrls = (options.Value.ElasticUrls ?? "").Split(',').Select(s => new Uri(s));
-            var elasticOptions = new ElasticsearchSinkOptions(elasticUrls)
-            {
-                IndexFormat = options.Value.ElasticIndex
-            };
-
-            LogContext.PushProperty("App", "AgrovestoBackend");
-
-            var logConfig = new LoggerConfiguration()
-                .Enrich.FromLogContext()
-                
-             .WriteTo.Elasticsearch(elasticOptions); 
-            if (options.Value.LogToFile)
-            {
-                logConfig = logConfig.WriteTo.File(@"logs/log-{Date}.txt", rollingInterval: RollingInterval.Day);
-            }
-
-            _log = logConfig.CreateLogger();
+            _log = logger.ForContext<SerilogService>();
         }
 
         public void Debug(string messageTemplate) => _log.Debug(messageTemplate);
@@ -87,6 +66,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.LoggingService
         public void Warning(Exception exception, string messageTemplate, params object[] propertyValues) => _log.Warning(exception, messageTemplate, propertyValues);
     }
 
+    [Obsolete("Use the host Serilog configuration instead. This legacy options type is retained for source compatibility.")]
     public class SerilogServiceOptions
     {
         public string? ElasticUrls { get; set; }

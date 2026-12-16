@@ -46,8 +46,8 @@ namespace Agrovesto.Backend.Infrastructure.Logic.Services
         {
             return frequency switch
             {
-                RepaymentFrequency.Daily => date.AddDays(7),
-                RepaymentFrequency.Weekly => date.AddDays(14),
+                RepaymentFrequency.Daily => date.AddDays(1),
+                RepaymentFrequency.Weekly => date.AddDays(7),
                 RepaymentFrequency.Monthly => date.AddMonths(1),
                 RepaymentFrequency.Quarterly => date.AddMonths(3),
                 RepaymentFrequency.Yearly => date.AddYears(1),
