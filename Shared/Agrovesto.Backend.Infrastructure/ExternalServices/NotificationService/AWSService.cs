@@ -1,14 +1,10 @@
-﻿using Agrovesto.Backend.Core.Interfaces.Services;
+using Agrovesto.Backend.Core.Interfaces.Services;
 using Agrovesto.Backend.Core.Models.Common;
 using Agrovesto.Backend.Core.Models.Common.WalletServiceRequest.MomoRequest;
-using Amazon;
-using Amazon.Runtime;
 using Amazon.SimpleEmail;
 using Amazon.SimpleEmail.Model;
 using Amazon.SimpleNotificationService;
 using Amazon.SimpleNotificationService.Model;
-using DocumentFormat.OpenXml.Spreadsheet;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System;
@@ -33,22 +29,17 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.NotificationService
     {
         private readonly IAmazonSimpleEmailService _sesClient;
         private readonly IAmazonSimpleNotificationService _sns;
-        private readonly IConfiguration _config;
-
         private readonly ReconciliationEmailSettings _settings;
         private readonly ILogger<AWSService> _logger;
-        public AWSService(IConfiguration config,
-        IOptions<ReconciliationEmailSettings> settings,
-        ILogger<AWSService> logger)
+
+        public AWSService(
+            IAmazonSimpleEmailService sesClient,
+            IAmazonSimpleNotificationService sns,
+            IOptions<ReconciliationEmailSettings> settings,
+            ILogger<AWSService> logger)
         {
-            var awsAccessKey = config["AWS:AccessKey"];
-            var awsSecretKey = config["AWS:SecretKey"];
-
-            var credentials = new BasicAWSCredentials(awsAccessKey, awsSecretKey);
-
-            _sesClient = new AmazonSimpleEmailServiceClient(credentials, RegionEndpoint.EUWest1);
-            _sns = new AmazonSimpleNotificationServiceClient(credentials, RegionEndpoint.EUWest1);
-
+            _sesClient = sesClient;
+            _sns = sns;
             _settings = settings.Value;
             _logger = logger;
         }
@@ -61,7 +52,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.NotificationService
                 var listResponse = await _sesClient.ListTemplatesAsync(new ListTemplatesRequest());
                 if (listResponse.TemplatesMetadata.Exists(t => t.Name == templateName))
                 {
-                    Console.WriteLine("Template already exists.");
+                    _logger.LogInformation("SES template {TemplateName} already exists", templateName);
                     return;
                 }
 
@@ -96,11 +87,11 @@ Login to your account </a>
                 };
 
                 await _sesClient.CreateTemplateAsync(createRequest);
-                Console.WriteLine("Template created successfully!");
+                _logger.LogInformation("SES template {TemplateName} created successfully", templateName);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error creating template: {ex.Message}");
+                _logger.LogError(ex, "Failed to create SES template {TemplateName}", templateName);
             }
         }
 
@@ -113,7 +104,7 @@ Login to your account </a>
                 var listResponse = await _sesClient.ListTemplatesAsync(new ListTemplatesRequest());
                 if (listResponse.TemplatesMetadata.Exists(t => t.Name == templateName))
                 {
-                    Console.WriteLine("Template already exists.");
+                    _logger.LogInformation("SES template {TemplateName} already exists", templateName);
                     return;
                 }
 
@@ -122,11 +113,11 @@ Login to your account </a>
                 {
                     TemplateName=templateName
                 });
-                Console.WriteLine("Template created successfully!");
+                _logger.LogInformation("SES template {TemplateName} retrieved successfully", templateName);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error creating template: {ex.Message}");
+                _logger.LogError(ex, "Failed to retrieve SES template {TemplateName}", templateName);
             }
         }
 
@@ -203,7 +194,7 @@ Login to your account </a>
             catch (MessageRejectedException ex)
             {
                 _logger.LogError(ex,
-                    "SES rejected '{Subject}' from {Sender} to {Recipient}. Verify the sender identity in eu-west-1 and check whether the account is still in the SES sandbox.",
+                    "SES rejected '{Subject}' from {Sender} to {Recipient}. Verify the sender identity in the configured SES region and check whether the account is still in the SES sandbox.",
                     subject, senderEmail, recipientEmail);
 
                 return false;

@@ -133,15 +133,13 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                 {
                     { "Authorization",  $"Bearer {accessToken.access_token}"}
                 };
-                _log.LogInformation("Calling enpoint with payload");
+                _log.LogDebug("Preparing FCMB wallet creation request");
                 var content = new StringContent(JsonConvert.SerializeObject(data), Encoding.UTF8, "application/json");
 
                 var request = await _httpService.Post($"{@params.BaseUrl}/virtual-account/static", content,  accessToken.access_token);
 
-                _log.LogInformation($"API response from Create wallet {request}");
                 var readResponse = await request.Content.ReadAsStringAsync();
-
-                _log.LogInformation($"reading response from Create wallet {readResponse}");
+                _log.LogDebug("FCMB wallet creation returned HTTP {StatusCode}", request.StatusCode);
 
                 var response = JsonConvert.DeserializeObject<WalletsResponse<CreateWalletResponse>>(readResponse);
 
@@ -152,8 +150,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
             }
             catch (Exception ex)
             {
-                string errorMsg = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
-                 _log.LogError(ex, $"Error Creating Wallet at FCMBWallet Service: {errorMsg}");
+                _log.LogError(ex, "FCMB wallet creation failed");
                 throw;
             }
 

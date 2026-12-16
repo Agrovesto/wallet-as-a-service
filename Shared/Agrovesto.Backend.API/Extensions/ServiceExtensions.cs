@@ -22,6 +22,7 @@ using Agrovesto.Backend.Infrastructure.Logic.Services;
 using Agrovesto.Backend.Infrastructure.Logic.Services.MandE;
 using Agrovesto.Backend.Infrastructure.Utilities;
 using Agrovesto.Backend.Infrastructure.V2.Internal;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Agrovesto.Backend.API.Extensions
 {
@@ -34,18 +35,12 @@ namespace Agrovesto.Backend.API.Extensions
             services.AddDataProtection();
 
 
-            services.AddLogging(config => config.AddConsole());
-
             services.AddHttpContextAccessor();
 
             services.AddScoped<IHttpService, HttpService>();
             services.Configure<OutboxOptions>(configuration.GetSection("Outbox"));
             services.AddScoped<IOutboxWriter, OutboxWriter>();
-            services.Configure<SerilogServiceOptions>(
-    configuration.GetSection("AppLogs"));
-            //services.AddSingleton(configuration.GetSection("AppLogs").Get<SerilogServiceOptions>());
-
-            services.AddSingleton<ILogService, SerilogService>();
+            services.TryAddSingleton<ILogService, SerilogService>();
            
 
             services.AddScoped<IBulkFarmerUploadService, BulkFarmerUploadService>();

@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using System.Diagnostics;
 using System.Reflection;
@@ -151,11 +151,13 @@ namespace Agrovesto.Backend.API.Controllers
         {
             try
             {
-                var result = await _healthCheckService.CheckHealthAsync(check => 
-                    check.Name.Contains("Database") || check.Name.Contains("SQL"));
-                
-                var dbChecks = result.Entries.Where(e => 
-                    e.Key.Contains("Database") || e.Key.Contains("SQL")).ToArray();
+                var result = await _healthCheckService.CheckHealthAsync(check =>
+                    check.Name.Contains("database", StringComparison.OrdinalIgnoreCase) ||
+                    check.Name.Contains("sql", StringComparison.OrdinalIgnoreCase));
+
+                var dbChecks = result.Entries.Where(e =>
+                    e.Key.Contains("database", StringComparison.OrdinalIgnoreCase) ||
+                    e.Key.Contains("sql", StringComparison.OrdinalIgnoreCase)).ToArray();
                 
                 var response = new
                 {

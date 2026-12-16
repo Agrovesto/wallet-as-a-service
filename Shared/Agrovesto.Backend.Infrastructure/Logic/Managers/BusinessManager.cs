@@ -331,17 +331,17 @@ namespace Agrovesto.Backend.Infrastructure.Logic.Managers
                         model.FirstName = ninVerification.nin_data.firstname;
                         model.LastName = ninVerification.nin_data.surname;
                         model.MiddleName = ninVerification.nin_data.middlename;
-                        _log.LogInformation($"NIN verification succeeded for NIN: {model.NIN}");
+                        _log.LogInformation("NIN verification succeeded");
                     }
                     else
                     {
                         model.shouldVerifyNin = false;
-                        _log.LogWarning($"NIN verification failed: {ninVerification.detail}");
+                        _log.LogWarning("NIN verification failed");
                     }
                 }
                 catch (Exception ex)
                 {
-                    _log.LogError(ex, $"NIN verification error for {model.NIN}");
+                    _log.LogError(ex, "NIN verification error");
                     model.shouldVerifyNin = false;
                 }
             }
@@ -463,7 +463,7 @@ namespace Agrovesto.Backend.Infrastructure.Logic.Managers
                 var ninVerification = await _identityVerificationManager.VerifyNIN(new NINDataModel { number = model.NIN });
                 if (!ninVerification.status)
                 {
-                    _log.LogError($"NIN verification failed: {ninVerification.detail}");
+                    _log.LogError("NIN verification failed");
                     model.shouldVerifyNin = false;
                 }
                 else
@@ -473,7 +473,7 @@ namespace Agrovesto.Backend.Infrastructure.Logic.Managers
                     model.FirstName = ninVerification.nin_data.firstname;
                     model.LastName = ninVerification.nin_data.surname;
                     model.MiddleName = ninVerification.nin_data.middlename;
-                    _log.LogInformation($"NIN verification succeeded for NIN: {model.NIN}");
+                    _log.LogInformation("NIN verification succeeded");
                 }
             }
 
@@ -599,7 +599,7 @@ namespace Agrovesto.Backend.Infrastructure.Logic.Managers
                 var ninVerification = await _identityVerificationManager.VerifyNIN(new NINDataModel { number = model.NIN });
                 if (!ninVerification.status)
                 {
-                    _log.LogError($"NIN verification failed: {ninVerification.detail}");
+                    _log.LogError("NIN verification failed");
                     model.shouldVerifyNin = false;
                 }
                 else
@@ -609,7 +609,7 @@ namespace Agrovesto.Backend.Infrastructure.Logic.Managers
                     model.FirstName = ninVerification.nin_data.firstname;
                     model.LastName = ninVerification.nin_data.surname;
                     model.MiddleName = ninVerification.nin_data.middlename;
-                    _log.LogInformation($"NIN verification succeeded for NIN: {model.NIN}");
+                    _log.LogInformation("NIN verification succeeded");
                 }
             }
 
@@ -1313,7 +1313,7 @@ namespace Agrovesto.Backend.Infrastructure.Logic.Managers
                 var ninVerification = await _identityVerificationManager.VerifyNIN(new NINDataModel { number = model.NIN });
                 if (!ninVerification.status)
                 {
-                    _log.LogError($"NIN verification failed: {ninVerification.detail}");
+                    _log.LogError("NIN verification failed");
                     model.shouldVerifyNin = false;
                 }
                 else
@@ -1323,7 +1323,7 @@ namespace Agrovesto.Backend.Infrastructure.Logic.Managers
                     model.FirstName = ninVerification.nin_data.firstname;
                     model.LastName = ninVerification.nin_data.surname;
                     model.MiddleName = ninVerification.nin_data.middlename;
-                    _log.LogInformation($"NIN verification succeeded for NIN: {model.NIN}");
+                    _log.LogInformation("NIN verification succeeded");
                 }
             }
 

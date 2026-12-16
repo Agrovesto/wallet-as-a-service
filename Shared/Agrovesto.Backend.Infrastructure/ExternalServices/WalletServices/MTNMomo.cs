@@ -334,13 +334,8 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices.WalletServices
                     payerMessage = request.Message,
                     payeeNote = request.Message
                 };
-                _log.LogInformation(
-     "MTN MoMo RequestToPay Request. Url={Url} Headers={Headers} Body={Body}",
-     $"{@params.BaseUrl}/collection/v1_0/requesttopay",
-     JsonConvert.SerializeObject(headers),
-     JsonConvert.SerializeObject(body, Formatting.Indented));
+                _log.LogDebug("Preparing MTN MoMo RequestToPay request");
                 var serializedBody = JsonConvert.SerializeObject(body, Formatting.Indented);
-                _log.LogInformation("MTN MoMo RequestToPay Payload: {Payload}", serializedBody);
 
                 var content = new StringContent(serializedBody, Encoding.UTF8, "application/json");
 

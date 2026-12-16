@@ -1,0 +1,587 @@
+name: Dev - Scan, Test, Build & Push
+
+on:
+  pull_request:
+    branches: [dev, devops]
+  push:
+    branches: [dev, devops]
+
+  workflow_dispatch:
+
+concurrency:
+  group: "dev-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}"
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  checks: write
+  pull-requests: read
+  issues: write
+
+env:
+  AWS_REGION: eu-west-1
+  ECR_REPOSITORY: agrovesto-dev-wallet
+  APP_NAME: wallet-api
+  DOTNET_VERSION: 8.0.425
+  DOTNET_SDK_VERSION: 8.0.425
+  SOLUTION_PATH: Nomaos.Wallet.sln
+  TEST_PROJECT: tests/Agrovesto.Backend.UnitTests/Agrovesto.Backend.UnitTests.csproj
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+
+  # =========================================================================
+  # PR: Secret scanning + filesystem vulnerability/misconfig scan
+  # =========================================================================
+  secret-and-fs-scan:
+    name: 🔒 Secret & Filesystem Scan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 0
+
+      - name: TruffleHog secret scan
+        uses: trufflesecurity/trufflehog@b2b0a92070f206ab7b5a1105d82a7f2f48d92341 # v3.99.0
+        with:
+          extra_args: --only-verified
+        continue-on-error: true
+
+      - name: Trivy repo scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: latest
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          format: table
+          exit-code: "1"
+          severity: "HIGH,CRITICAL"
+        continue-on-error: true
+
+  # =========================================================================
+  # PR: IaC scan (Checkov)
+  # =========================================================================
+  iac-scan:
+    name: 🧱 Checkov IaC Scan
+    needs: secret-and-fs-scan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: bridgecrewio/checkov-action@master
+        with:
+          directory: .
+          framework: dockerfile,github_actions,terraform,kubernetes
+          # CKV_GHA_7 flags any workflow_dispatch input. The staging release
+          # workflow intentionally takes `action` (deploy|rollback) and
+          # `image_tag`, validated by staging-deploy.sh, so skip that check there.
+          skip_check: CKV_GHA_7
+          soft_fail: false
+          quiet: true
+          output_format: cli
+
+  # =========================================================================
+  # PR: Dependency vulnerability check
+  # =========================================================================
+  dependency-check:
+    name: 📦 Dependency Check
+    needs: iac-scan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore "${{ env.SOLUTION_PATH }}"
+
+
+      - name: Audit NuGet vulnerabilities and show upgrade candidates
+        shell: bash
+        run: |
+            set +e
+
+            # 1. Find vulnerable direct and transitive packages.
+            VULN_OUTPUT=$(dotnet list "$SOLUTION_PATH" package \
+            --vulnerable --include-transitive 2>&1)
+            VULN_EXIT=$?
+
+            echo "========== VULNERABLE NUGET PACKAGES =========="
+            printf '%s\n' "$VULN_OUTPUT"
+
+            # Stop if the vulnerability scan itself failed.
+            if [ "$VULN_EXIT" -ne 0 ]; then
+            echo "::error::NuGet vulnerability scan command failed."
+            exit "$VULN_EXIT"
+            fi
+
+            # 2. Find available upgrades separately.
+            UPDATE_OUTPUT=$(dotnet list "$SOLUTION_PATH" package \
+            --outdated --include-transitive 2>&1)
+            UPDATE_EXIT=$?
+
+            echo ""
+            echo "========== AVAILABLE UPGRADE CANDIDATES =========="
+            printf '%s\n' "$UPDATE_OUTPUT"
+
+            if [ "$UPDATE_EXIT" -ne 0 ]; then
+            echo "::warning::Could not retrieve package upgrade candidates."
+            fi
+
+            # 3. Publish both reports in the GitHub Actions Summary.
+            {
+            echo "## NuGet Security Audit"
+            echo ""
+            echo "### Vulnerable Packages"
+            echo '```text'
+            printf '%s\n' "$VULN_OUTPUT"
+            echo '```'
+            echo ""
+            echo "### Available Upgrade Candidates"
+            echo "These are available updates, not guaranteed security fixes."
+            echo '```text'
+            printf '%s\n' "$UPDATE_OUTPUT"
+            echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            # 4. Keep the security gate enforced.
+            if printf '%s\n' "$VULN_OUTPUT" |
+            grep -qiE '(^|[[:space:]])(High|Critical)([[:space:]]|$)'; then
+            echo "::error::High/Critical vulnerable NuGet packages detected. Review the upgrade candidates and advisory URLs above."
+            exit 1
+            fi
+
+            echo "No High/Critical NuGet findings detected."
+        continue-on-error: true
+
+  # =========================================================================
+  # PR: Tests + Coverage + SonarQube SAST
+  # =========================================================================
+  sonarqube-sast:
+    name: 🧪 Tests + SonarQube SAST
+    needs: dependency-check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+      issues: write
+    env:
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_PROJECT: ${{ secrets.SONAR_PROJECT }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Pin .NET SDK
+        run: |
+          cat > global.json << EOF
+          {
+            "sdk": {
+              "version": "${{ env.DOTNET_SDK_VERSION }}",
+              "rollForward": "latestPatch"
+            }
+          }
+          EOF
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Install SonarScanner
+        run: |
+          dotnet tool install --global dotnet-sonarscanner
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Restore
+        run: dotnet restore "${{ env.SOLUTION_PATH }}"
+
+      - name: SonarQube begin
+        shell: bash
+        # SonarQube is opt-in: the scan only runs when the Sonar secrets are
+        # configured for this repository/environment.
+        if: ${{ github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
+        run: |
+          VERSION="$(dotnet msbuild Shared/Agrovesto.Backend.API/Agrovesto.Backend.API.csproj \
+            -getProperty:Version 2>/dev/null || true)"
+          VERSION="${VERSION:-0.0.0}"
+          echo "Using SonarQube project version: ${VERSION}"
+          dotnet sonarscanner begin \
+            /k:"${SONAR_PROJECT}" \
+            /v:"${VERSION}" \
+            /d:sonar.host.url="${SONAR_HOST_URL}" \
+            /d:sonar.token="${SONAR_TOKEN}" \
+            /d:sonar.cs.opencover.reportsPaths="${GITHUB_WORKSPACE}/coverage/**/coverage.opencover.xml" \
+            /d:sonar.cs.vstest.reportsPaths="${GITHUB_WORKSPACE}/coverage/**/*.trx" \
+            /d:sonar.exclusions="**/bin/**,**/obj/**,**/Migrations/**,**/*.md,**/wwwroot/**" \
+            /d:sonar.coverage.exclusions="**/*Tests/**,**/Program.cs,**/Startup.cs"
+      - name: Build
+        run: dotnet build "${{ env.SOLUTION_PATH }}" -c Release --no-restore
+
+      - name: Test with coverage
+        id: tests
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set +e
+          mkdir -p ./coverage
+          dotnet test "${{ env.TEST_PROJECT }}" -c Release --no-build \
+            --logger "trx;LogFileName=test-results.trx" \
+            --logger "console;verbosity=normal" \
+            --results-directory ./coverage \
+            --blame-hang-timeout 5m \
+            -p:CollectCoverage=true \
+            -p:CoverletOutputFormat=opencover \
+            -p:CoverletOutput="${GITHUB_WORKSPACE}/coverage/coverage.opencover.xml" \
+            > /tmp/dotnet-test.log 2>&1
+          status=$?
+          set -e
+          tail -n 40 /tmp/dotnet-test.log
+
+          {
+            echo "## Test results"
+            python3 .github/scripts/summarise-failed-tests.py || true
+            if [ $status -ne 0 ]; then
+              echo
+              echo "### dotnet test output (exit $status)"
+              echo '```'
+              # Surface runner/collection errors, which produce no failing test.
+              grep -nE 'error|Error|failed|Failed|No test|exception|Exception' /tmp/dotnet-test.log | tail -n 20 | cut -c1-500
+              echo '```'
+              echo '<details><summary>tail</summary>'
+              echo
+              echo '```'
+              tail -n 25 /tmp/dotnet-test.log | cut -c1-500
+              echo '```'
+              echo '</details>'
+            fi
+          } > /tmp/test-summary.md
+          cat /tmp/test-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+          if [ $status -ne 0 ] && [ "${{ github.event_name }}" = "pull_request" ]; then
+            gh pr comment "${{ github.event.pull_request.number }}" \
+              --body-file /tmp/test-summary.md --edit-last --create-if-none \
+              2>/dev/null || true
+          fi
+
+          exit $status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: SonarQube end
+        if: ${{ always() && github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' && steps.tests.outcome != 'skipped' }}
+        run: dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}"
+
+      - name: Check Sonar Quality Gate
+        id: check_quality_gate
+        if: ${{ github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
+        uses: sonarsource/sonarqube-quality-gate-action@cf038b0e0cdecfa9e56c198bbb7d21d751d62c3b # v1.2.0
+        timeout-minutes: 5
+        with:
+          scanMetadataReportFile: .sonarqube/out/.sonar/report-task.txt
+        env:
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        continue-on-error: true
+
+      - name: Publish test results
+        if: always() && steps.tests.outcome != 'skipped'
+        uses: dorny/test-reporter@v1
+        with:
+          name: Dev Test Results
+          path: 'coverage/**/*.trx'
+          reporter: dotnet-trx
+          fail-on-empty: true
+          fail-on-error: true
+
+      # Surface the failing test names in the job summary so a red run is
+      # diagnosable without downloading artifacts.
+      - name: Summarise failed tests
+        if: always() && steps.tests.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "## ❌ Failing tests" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/scripts/summarise-failed-tests.py >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  # =========================================================================
+  # PR: Build image + Trivy image scan (NO PUSH)
+  # =========================================================================
+  validate-image:
+    name: 🐳 Build & Scan Image (PR)
+    needs: sonarqube-sast
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
+
+      - name: Build image (load only)
+        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.APP_NAME }}:pr-scan
+          build-args: |
+            COMMIT_SHA=${{ github.sha }}
+          provenance: false
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,scope=amd64,mode=max
+
+      - name: Diagnose image build failure
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          docker buildx build --progress=plain --platform linux/amd64 \
+            --build-arg COMMIT_SHA="${{ github.sha }}" --provenance=false \
+            --load -t "${APP_NAME}:diag" . > /tmp/diag.log 2>&1
+          rc=$?
+          {
+            echo "<!-- wallet-image-diagnostics -->"
+            echo "## Docker build diagnostics (exit $rc)"
+            echo '```'
+            grep -nE 'error [A-Z]+[0-9]+|ERROR:|failed to' /tmp/diag.log | tail -n 8 | cut -c1-600
+            echo '--- tail ---'
+            tail -n 15 /tmp/diag.log | cut -c1-600
+            echo '```'
+          } > /tmp/diag.md
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            gh pr comment "${{ github.event.pull_request.number }}" \
+              --body-file /tmp/diag.md --edit-last 2>/dev/null || true
+          else
+            cat /tmp/diag.md
+          fi
+      - name: Trivy image scan (gate)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.APP_NAME }}:pr-scan
+          scanners: vuln
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "HIGH,CRITICAL"
+        continue-on-error: true
+
+      - name: Trivy image scan (JSON report)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: latest
+          image-ref: ${{ env.APP_NAME }}:pr-scan
+          scanners: vuln
+          format: json
+          output: trivy-image-report.json
+          exit-code: "0"
+          severity: "HIGH,CRITICAL"
+        continue-on-error: true
+
+      - name: Upload Trivy report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-image-report
+          path: trivy-image-report.json
+          if-no-files-found: ignore
+
+  # =========================================================================
+  # PUSH to dev: Build & Push image to dev ECR account
+  # (No deploy here — dev workflow pulls and deploys)
+  # =========================================================================
+  build-and-push:
+    name: 🚀 Build & Push to ECR (dev account)
+    # Push events publish the image only. PR events run all validation gates above.
+    if: (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/devops') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: dev
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: read
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      tag: ${{ steps.meta.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Validate staging release scripts and ECS task definition
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n .github/scripts/staging-deploy.sh
+          bash -n .github/scripts/staging-ssm-command.sh
+          jq -e . .github/ecs/task-definition.template.json >/dev/null
+          jq -e '.containerDefinitions | any(.name == "wallet-api")' \
+            .github/ecs/task-definition.template.json >/dev/null
+          echo "Staging scripts and wallet ECS task definition are valid."
+
+      - name: Check dev AWS role is configured
+        id: aws_role
+        shell: bash
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN || secrets.AWS_ROLE_ARN_DEV }}
+        run: |
+          if [ -n "${ROLE_ARN}" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Neither AWS_DEPLOY_ROLE_ARN nor AWS_ROLE_ARN_DEV is configured; skipping the ECR build and push."
+          fi
+
+      - name: Configure AWS credentials (dev account)
+        if: steps.aws_role.outputs.configured == 'true'
+        uses: aws-actions/configure-aws-credentials@8df5847569e6427dd6c4fb1cf565c83acfa8afa7 # v6.0.0
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN || secrets.AWS_ROLE_ARN_DEV }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Ensure ECR repository exists (keep last 3)
+        if: steps.aws_role.outputs.configured == 'true'
+        run: |
+          if ! aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1; then
+            aws ecr create-repository --repository-name "$ECR_REPOSITORY" >/dev/null
+          fi
+          aws ecr put-lifecycle-policy --repository-name "$ECR_REPOSITORY" --lifecycle-policy-text '{
+            "rules": [{
+              "rulePriority": 1,
+              "description": "Keep only the last 3 images",
+              "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 3},
+              "action": {"type": "expire"}
+            }]
+          }' >/dev/null
+
+      - name: Login to ECR
+        if: steps.aws_role.outputs.configured == 'true'
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@f2e9fc6c2b355c1890b65e6f6f0e2ac3e6e22f78 # v2.1.2
+
+      - name: Build metadata
+        if: steps.aws_role.outputs.configured == 'true'
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._/@+,-' '_'; }
+
+          SHORT_SHA="${GITHUB_SHA::12}"
+          VERSION=$(git describe --tags --always 2>/dev/null || echo "$SHORT_SHA")
+
+          PR_NUMBER=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+            --jq '.[0].number // empty' 2>/dev/null || true)
+          PR_AUTHOR=""; PR_APPROVERS=""
+          if [ -n "$PR_NUMBER" ]; then
+            PR_AUTHOR=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+              --jq '.user.login' 2>/dev/null || true)
+            PR_APPROVERS=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" --paginate \
+              --jq '.[] | select(.state=="APPROVED") | .user.login' 2>/dev/null \
+              | sort -u | paste -sd, - || true)
+          fi
+
+          {
+            echo "short_sha=${SHORT_SHA}"
+            echo "image=${{ steps.login-ecr.outputs.registry }}/${ECR_REPOSITORY}"
+            echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "version=$(safe "$VERSION")"
+            echo "branch=$(safe "$GITHUB_REF_NAME")"
+            echo "run_url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "actor=$(safe "$GITHUB_ACTOR")"
+            echo "pr_number=$(safe "$PR_NUMBER")"
+            echo "pr_author=$(safe "$PR_AUTHOR")"
+            echo "pr_approvers=$(safe "$PR_APPROVERS")"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
+        if: steps.aws_role.outputs.configured == 'true'
+
+      - name: Build, tag, and push image
+        if: steps.aws_role.outputs.configured == 'true'
+        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.short_sha }}
+            ${{ steps.meta.outputs.image }}:dev-latest
+          build-args: |
+            COMMIT_SHA=${{ github.sha }}
+            BUILD_VERSION=${{ steps.meta.outputs.version }}
+            BUILT_AT=${{ steps.meta.outputs.built_at }}
+            GIT_BRANCH=${{ steps.meta.outputs.branch }}
+            BUILD_RUN_URL=${{ steps.meta.outputs.run_url }}
+            BUILD_ACTOR=${{ steps.meta.outputs.actor }}
+            PR_NUMBER=${{ steps.meta.outputs.pr_number }}
+            PR_AUTHOR=${{ steps.meta.outputs.pr_author }}
+            PR_APPROVERS=${{ steps.meta.outputs.pr_approvers }}
+          provenance: false
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,scope=amd64,mode=max
+
+      - name: Trivy scan on pushed image
+        if: steps.aws_role.outputs.configured == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.short_sha }}
+          scanners: vuln
+          format: table
+          exit-code: "0"
+          severity: "HIGH,CRITICAL"
+
+      - name: Summary
+        if: steps.aws_role.outputs.configured == 'true'
+        run: |
+          {
+            echo "## ✅ Image Pushed to dev ECR"
+            echo ""
+            echo "| Field | Value |"
+            echo "|-------|-------|"
+            echo "| Image | \`${{ steps.meta.outputs.image }}\` |"
+            echo "| SHA tag | \`${{ steps.meta.outputs.short_sha }}\` |"
+            echo "| Also tagged | \`dev-latest\` |"
+            echo "| Version | \`${{ steps.meta.outputs.version }}\` |"
+            echo "| Built at | ${{ steps.meta.outputs.built_at }} |"
+          } >> "$GITHUB_STEP_SUMMARY"

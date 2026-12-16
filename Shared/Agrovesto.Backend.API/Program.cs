@@ -1,5 +1,6 @@
-﻿using Agrovesto.Backend.API.Extensions;
+using Agrovesto.Backend.API.Extensions;
 using Agrovesto.Backend.API.HealthChecks;
+using Agrovesto.Backend.API.Observability;
 using Agrovesto.Backend.Core.Interfaces.Services;
 using Agrovesto.Backend.Core.Models.Common;
 using Agrovesto.Backend.Infrastructure;
@@ -11,15 +12,10 @@ using Agrovesto.Backend.Infrastructure.Logic.Repositories.V2;
 using Agrovesto.Backend.Infrastructure.Logic.Services;
 using Agrovesto.Backend.Infrastructure.Utilities;
 using Amazon;
-using Amazon.Rekognition;
 using Amazon.S3;
-using AWS.Logger;
-using AWS.Logger.AspNetCore;
-using AWS.Logger.SeriLog;
 using DocumentFormat.OpenXml.Office2016.Drawing.ChartDrawing;
 using Hangfire;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
@@ -29,72 +25,45 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using OfficeOpenXml;
 using QuestPDF.Infrastructure;
-using Serilog;
 using SixLabors.ImageSharp;
 using System;
 using System.IdentityModel.Tokens.Jwt;
-using System.Reflection;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
-using VaultSharp;
-using VaultSharp.Extensions.Configuration;
-using VaultSharp.V1.AuthMethods.AppRole;
-
 
 var builder = WebApplication.CreateBuilder(args);
-
-
-var logConfig = new LoggerConfiguration()
-    .MinimumLevel.Information()
-    .WriteTo.Console();
-var logFilePath = Environment.GetEnvironmentVariable("LOG_FILE_PATH");
-if (!string.IsNullOrEmpty(logFilePath))
+builder.Configuration.AddEnvironmentVariables();
+builder.Configuration.AddEnvironmentVariables(prefix: "NOMAOS_");
+var legacyVaultAddress = Environment.GetEnvironmentVariable("VAULT_ADDR");
+var legacyVaultRoleId = Environment.GetEnvironmentVariable("VAULT_ROLE_ID");
+var legacyVaultSecretId = Environment.GetEnvironmentVariable("VAULT_SECRET_ID");
+if (!builder.Environment.IsDevelopment()
+    && !string.IsNullOrWhiteSpace(legacyVaultAddress)
+    && !string.IsNullOrWhiteSpace(legacyVaultRoleId)
+    && !string.IsNullOrWhiteSpace(legacyVaultSecretId))
 {
-    logConfig.WriteTo.File(logFilePath, rollingInterval: RollingInterval.Day);
-}
-Log.Logger = logConfig
-    .WriteTo.AWSSeriLog(new AWSLoggerConfig
+    var hasCurrentVaultCredentials =
+        !string.IsNullOrWhiteSpace(builder.Configuration["Vault:Address"])
+        && !string.IsNullOrWhiteSpace(builder.Configuration["Vault:RoleId"])
+        && !string.IsNullOrWhiteSpace(builder.Configuration["Vault:SecretId"]);
+
+    if (!builder.Configuration.GetValue<bool>("Vault:Enabled") || !hasCurrentVaultCredentials)
     {
-        LogGroup = "/nomaos/prod/api",
-        Region = "eu-west-1",
-    })
-    .CreateLogger();
-
-builder.Host.UseSerilog();
-
-
-
-//var vaultUrl = "https://dev-vault.agrovesto.com"; //local
-
-//var roleId = "69d8526c-0bf6-56c8-40cd-8e8b37c213b4"; //local
-//var secretId = "444fa57a-84a9-5665-857d-815d8744e1a5"; //local
-
-
-if (!builder.Environment.IsDevelopment())
-{
-    var vaultUrl = Environment.GetEnvironmentVariable("VAULT_ADDR");
-    var roleId = Environment.GetEnvironmentVariable("VAULT_ROLE_ID");
-    var secretId = Environment.GetEnvironmentVariable("VAULT_SECRET_ID");
-
-    if (!string.IsNullOrEmpty(roleId) &&
-        !string.IsNullOrEmpty(secretId) &&
-        !string.IsNullOrEmpty(vaultUrl))
-    {
-        ((IConfigurationBuilder)builder.Configuration).AddVaultConfiguration(
-            () => new VaultOptions(
-                vaultUrl,
-                new AppRoleAuthMethodInfo(roleId, secretId),
-                reloadOnChange: true,
-                reloadCheckIntervalSeconds: 60
-            ),
-            "nomaos/prod/appsettings",
-            "kv"
-        );
+        builder.Configuration["Vault:Enabled"] = "true";
+        if (string.IsNullOrWhiteSpace(builder.Configuration["Vault:Address"]))
+            builder.Configuration["Vault:Address"] = legacyVaultAddress;
+        if (string.IsNullOrWhiteSpace(builder.Configuration["Vault:RoleId"]))
+            builder.Configuration["Vault:RoleId"] = legacyVaultRoleId;
+        if (string.IsNullOrWhiteSpace(builder.Configuration["Vault:SecretId"]))
+            builder.Configuration["Vault:SecretId"] = legacyVaultSecretId;
+        if (string.IsNullOrWhiteSpace(builder.Configuration["Vault:SecretPath"]))
+            builder.Configuration["Vault:SecretPath"] = "nomaos/prod/appsettings";
     }
 }
-// Load AWS Secrets (if configured) into the application's configuration early so services can consume them during registration
-Console.WriteLine($"Loading AWS Secrets... config {builder.Configuration.GetConnectionString("DefaultConnection")}");
+builder.Configuration.AddNomaosVault();
+builder.AddNomaosSerilog("nomaos-platform");
+builder.AddNomaosOpenTelemetry("nomaos-platform");
 
 builder.Services.AddStackExchangeRedisCache(options =>
 {
@@ -108,10 +77,10 @@ builder.Services.AddDbContext<DataContext>(options =>
         sqlOptions =>
         {
             sqlOptions.MigrationsAssembly("Agrovesto.Backend.API");
-            sqlOptions.EnableRetryOnFailure(
-                maxRetryCount: 5,
-                maxRetryDelay: TimeSpan.FromSeconds(10),
-                errorNumbersToAdd: null);
+                sqlOptions.EnableRetryOnFailure(
+                    maxRetryCount: 5,
+                    maxRetryDelay: TimeSpan.FromSeconds(10),
+                    errorNumbersToAdd: null);
             sqlOptions.CommandTimeout(300);
             sqlOptions.UseNetTopologySuite(); 
         }
@@ -154,15 +123,16 @@ builder.Services.AddIdentity<User, Role>(opt =>
 .AddEntityFrameworkStores<DataContext>()
 .AddDefaultTokenProviders();
 builder.Services.AddAppServices(builder.Configuration);
-
-builder.Services.AddDefaultAWSOptions(builder.Configuration.GetAWSOptions());
-builder.Services.AddAWSService<IAmazonS3>();
-builder.Services.AddAWSService<IAmazonRekognition>();
+builder.Services.AddNomaosAws(builder.Configuration);
 
 builder.Services.Configure<FormOptions>(options =>
 {
     options.MultipartBodyLengthLimit = 50 * 1024 * 1024; // 50 MB
 });
+
+var jwtKey = builder.Configuration["Jwt:Key"];
+if (string.IsNullOrWhiteSpace(jwtKey))
+    throw new InvalidOperationException("Jwt:Key must be configured.");
 
 builder.Services.AddAuthentication(options =>
 {
@@ -179,9 +149,7 @@ builder.Services.AddAuthentication(options =>
         ValidateIssuerSigningKey = true,
         ValidAudience = builder.Configuration["Jwt:Audience"],
         ValidIssuer = builder.Configuration["Jwt:Issuer"],
-        IssuerSigningKey = new SymmetricSecurityKey(
-            Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"])
-        ),
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
         RoleClaimType = "Roles"
     }; 
     opt.Events = new JwtBearerEvents
@@ -222,7 +190,10 @@ builder.Services.Configure<FormOptions>(o =>
 QuestPDF.Settings.License = LicenseType.Community;
 
 
-builder.Services.AddControllers().AddJsonOptions(opts =>
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<ApiMetricsFilter>();
+}).AddJsonOptions(opts =>
 {
     opts.JsonSerializerOptions.Converters.Add(new EmptyStringToNullDateTimeOffsetConverter());
     opts.JsonSerializerOptions.Converters.Add(new EmptyStringToNullStringConverter());
@@ -245,17 +216,13 @@ builder.Services.AddHttpClient("health", c =>
 // component checks remain strict (Unhealthy on failure) because they are tagged
 // "critical" and the load balancer should pull the instance out of rotation if
 // those are down.
-builder.Services.AddHealthChecks()
-    .AddDbContextCheck<DataContext>(
-        "Database",
-        failureStatus: HealthStatus.Unhealthy,
-        tags: new[] { "database", "critical" })
+builder.Services.AddNomaosHealthChecks()
     .AddSqlServer(
         connectionString: builder.Configuration.GetConnectionString("DefaultConnection"),
         name: "SQL Server Database",
         healthQuery: "SELECT 1",
         timeout: TimeSpan.FromSeconds(5),
-        tags: new[] { "database", "critical" })
+        tags: ["database", "critical"])
     .AddCheck<IdentityPassHealthCheck>(
         "IdentityPass API",
         failureStatus: HealthStatus.Degraded,
@@ -280,8 +247,16 @@ builder.Services.AddHealthChecks()
         options =>
         {
             options.BucketName = builder.Configuration["AWS:BucketName"];
-            options.AccessKey = builder.Configuration["AWS:AccessKey"];
-            options.SecretKey = builder.Configuration["AWS:SecretKey"];
+            options.S3Config = new AmazonS3Config();
+
+            var region = builder.Configuration.GetAwsRegion();
+            if (!string.IsNullOrWhiteSpace(region))
+            {
+                options.S3Config.RegionEndpoint = RegionEndpoint.GetBySystemName(region);
+            }
+
+            // Credentials and AccessKey/SecretKey are intentionally not set.
+            // The health-check client uses the AWS SDK default credential chain.
         },
         name: "AWS S3",
         failureStatus: HealthStatus.Degraded,
@@ -349,9 +324,6 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.KnownNetworks.Clear();
     options.KnownProxies.Clear();
 });
-builder.Logging.ClearProviders();
-builder.Logging.AddConsole();
-
 var corsOrigins = builder.Configuration
     .GetValue<string>("CorsOrigins")?
     .Split(",") ?? Array.Empty<string>();
@@ -376,6 +348,7 @@ var app = builder.Build();
 
 AppSettingsHelper.AppSettingConfigure(app.Services.GetRequiredService<IConfiguration>());
 app.UseForwardedHeaders();
+app.UseNomaosRequestLogging();
 
 if (app.Environment.IsDevelopment())
 {
@@ -399,50 +372,7 @@ app.UseMiddleware<GlobalExceptionMiddleware>();
 app.UseCors();
 app.UseRouting();
 
-var customHealthResponseWriter = async (HttpContext context, HealthReport report) =>
-{
-    context.Response.ContentType = "application/json";
-    var result = new
-    {
-        status = report.Status.ToString(),
-        checks = report.Entries.Select(e => new
-        {
-            name = e.Key,
-            status = e.Value.Status.ToString(),
-            description = e.Value.Description,
-            duration = e.Value.Duration.TotalMilliseconds,
-            data = e.Value.Data
-        })
-    };
-
-    await context.Response.WriteAsJsonAsync(result);
-};
-
-app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
-{
-    // Match the documented "graceful degradation" design: a single degraded external
-    // dependency must not flip the whole endpoint to 503. Only critical system
-    // failures (e.g. Application Components) return Unhealthy -> 503.
-    ResultStatusCodes =
-    {
-        [HealthStatus.Healthy] = StatusCodes.Status200OK,
-        [HealthStatus.Degraded] = StatusCodes.Status200OK,
-        [HealthStatus.Unhealthy] = StatusCodes.Status503ServiceUnavailable
-    },
-    ResponseWriter = async (ctx, report) => await customHealthResponseWriter(ctx, report)
-});
-
-app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
-{
-    Predicate = registration => registration.Tags.Contains("critical"),
-    ResultStatusCodes =
-    {
-        [HealthStatus.Healthy] = StatusCodes.Status200OK,
-        [HealthStatus.Degraded] = StatusCodes.Status200OK,
-        [HealthStatus.Unhealthy] = StatusCodes.Status503ServiceUnavailable
-    },
-    ResponseWriter = async (ctx, report) => await customHealthResponseWriter(ctx, report)
-});
+app.MapNomaosHealthChecks("nomaos-platform");
 app.UseHttpsRedirection();
 
 // Enable static files for health dashboard

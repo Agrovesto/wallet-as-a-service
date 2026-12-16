@@ -1,0 +1,4 @@
+# Local Google Drive service-account credentials must never be committed.
+googledrive.json
+*google*credentials*.json
+*service-account*.json

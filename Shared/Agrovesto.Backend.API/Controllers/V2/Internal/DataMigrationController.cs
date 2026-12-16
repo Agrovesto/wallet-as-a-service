@@ -1,6 +1,7 @@
 ﻿using Agrovesto.Backend.Infrastructure.Logic.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 
 namespace Agrovesto.Backend.API.Controllers.V2.Internal
 {
@@ -10,11 +11,15 @@ namespace Agrovesto.Backend.API.Controllers.V2.Internal
     {
         private readonly IMigrationService _migrationService;
         private readonly IUserRoleReconciliationService reconciliationService;
+        private readonly ILogger<DataMigrationController> _logger;
+
         public DataMigrationController(IHttpContextAccessor httpContextAccessor, IMigrationService migrationService,
-            IUserRoleReconciliationService userRoleReconciliationService) : base(httpContextAccessor)
+            IUserRoleReconciliationService userRoleReconciliationService,
+            ILogger<DataMigrationController> logger) : base(httpContextAccessor)
         {
-            reconciliationService= userRoleReconciliationService;
+            reconciliationService = userRoleReconciliationService;
             _migrationService = migrationService;
+            _logger = logger;
         }
 
         [HttpPost("backfill-names")]
@@ -37,8 +42,9 @@ namespace Agrovesto.Backend.API.Controllers.V2.Internal
         {
             // Preview only — nothing written to DB
             var preview = await reconciliationService.ReconcileAsync(dryRun: true);
-            Console.WriteLine($"Would create {preview.FarmersCreated} farmers, {preview.AgentsCreated} agents, " +
-                               $"{preview.MembershipsCreated} memberships, {preview.OrganizationsCreated} organizations.");
+            _logger.LogInformation(
+                "User reconciliation preview: {FarmersCreated} farmers, {AgentsCreated} agents, {MembershipsCreated} memberships, {OrganizationsCreated} organizations",
+                preview.FarmersCreated, preview.AgentsCreated, preview.MembershipsCreated, preview.OrganizationsCreated);
 
             // Actually run it
             var actual = await reconciliationService.ReconcileAsync(dryRun: false);

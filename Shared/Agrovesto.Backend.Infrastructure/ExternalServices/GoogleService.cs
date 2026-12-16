@@ -11,6 +11,8 @@ using System.Text;
 using System.Threading.Tasks;
 using Agrovesto.Backend.Core.Interfaces.Services;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using DriveFile = Google.Apis.Drive.v3.Data.File;
 
 namespace Agrovesto.Backend.Infrastructure.ExternalServices
 {
@@ -18,21 +20,58 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices
     {
         //
         private readonly DriveService _driveService;
-        private readonly string _jsonFilePath;
         private readonly string _sharedDriveId;
-        private readonly string? _rootFolderId;
+        private readonly ILogger<GoogleDriveService> _logger;
 
-        public GoogleDriveService(IConfiguration config, IHostEnvironment environment)
+        public GoogleDriveService(IConfiguration config, IHostEnvironment environment, ILogger<GoogleDriveService> logger)
         {
-            _sharedDriveId = config["GoogleDrive:SharedDriveId"]; // From appsettings.json
-            var jsonPath = Path.Combine(environment.ContentRootPath, config["GoogleDrive:CredentialsPath"]);
+            _logger = logger;
+            _sharedDriveId = config["GoogleDrive:SharedDriveId"] ?? string.Empty;
 
+            // Prefer JSON supplied by the Vault-backed configuration provider.
+            // This keeps service-account private keys outside the repository and image.
+            var credentialsJson = config["GoogleDrive:CredentialsJson"];
             GoogleCredential credential;
-            using (var stream = new FileStream(jsonPath, FileMode.Open, FileAccess.Read))
+
+            if (!string.IsNullOrWhiteSpace(credentialsJson))
             {
-                credential = GoogleCredential.FromStream(stream)
-                    .CreateScoped(DriveService.Scope.Drive);
+                credential = GoogleCredential.FromJson(credentialsJson);
             }
+            else
+            {
+                // Alternatively mount the rotated key outside the checkout and set
+                // GOOGLE_APPLICATION_CREDENTIALS to its absolute path. The legacy
+                // CredentialsPath setting remains supported for compatibility.
+                var credentialsPath = Environment.GetEnvironmentVariable("GOOGLE_APPLICATION_CREDENTIALS");
+                if (string.IsNullOrWhiteSpace(credentialsPath))
+                {
+                    credentialsPath = config["GoogleDrive:CredentialsPath"];
+                }
+
+                if (string.IsNullOrWhiteSpace(credentialsPath))
+                {
+                    throw new InvalidOperationException(
+                        "Google Drive credentials are not configured. Set GoogleDrive:CredentialsJson " +
+                        "in Vault or mount a key and set GOOGLE_APPLICATION_CREDENTIALS.");
+                }
+
+                var fullCredentialsPath = Path.IsPathRooted(credentialsPath)
+                    ? credentialsPath
+                    : Path.Combine(environment.ContentRootPath, credentialsPath);
+
+                if (!System.IO.File.Exists(fullCredentialsPath))
+                {
+                    throw new FileNotFoundException(
+                        "Google Drive credentials file was not found. Configure GoogleDrive:CredentialsJson " +
+                        "in Vault or mount a rotated key outside the repository.",
+                        fullCredentialsPath);
+                }
+
+                using var stream = new FileStream(fullCredentialsPath, FileMode.Open, FileAccess.Read);
+                credential = GoogleCredential.FromStream(stream);
+            }
+
+            credential = credential.CreateScoped(DriveService.Scope.Drive);
 
             _driveService = new DriveService(new BaseClientService.Initializer()
             {
@@ -70,7 +109,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices
 
                 foreach (var i in files.Files)
                 {
-                    Console.WriteLine($"Folder Name: {i.Name} | ID: {i.Id}");
+                    _logger.LogDebug("Found Google Drive folder {FolderName} ({FolderId})", i.Name, i.Id);
                 }
                 var fileMetadata = new Google.Apis.Drive.v3.Data.File()
                 {
@@ -100,8 +139,9 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices
                 throw new Exception();
             }
 
-            catch(Exception ex) {
-
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Google Drive image upload failed");
                 throw new Exception("Image upload failed");
             }
         }
@@ -283,5 +323,3 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices
     }
 
 }
-
-
