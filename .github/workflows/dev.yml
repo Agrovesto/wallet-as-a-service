@@ -250,15 +250,19 @@ jobs:
 
       - name: Test with coverage
         id: tests
+        timeout-minutes: 15
         shell: bash
         run: |
           set +e
+          mkdir -p ./coverage
           dotnet test "${{ env.TEST_PROJECT }}" -c Release --no-build \
             --logger "trx;LogFileName=test-results.trx" \
             --logger "console;verbosity=normal" \
-            --collect:"XPlat Code Coverage" \
             --results-directory ./coverage \
-            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover \
+            --blame-hang-timeout 5m \
+            -p:CollectCoverage=true \
+            -p:CoverletOutputFormat=opencover \
+            -p:CoverletOutput="${GITHUB_WORKSPACE}/coverage/coverage.opencover.xml" \
             > /tmp/dotnet-test.log 2>&1
           status=$?
           set -e
