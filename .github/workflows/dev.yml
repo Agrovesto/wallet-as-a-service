@@ -176,7 +176,7 @@ jobs:
     needs: dependency-check
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    environment: secops
+    environment: dev
     timeout-minutes: 50
     permissions:
       contents: read
