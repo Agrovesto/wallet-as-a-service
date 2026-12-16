@@ -6,7 +6,7 @@ The repository uses the root `Dockerfile` from the `devops` branch as the single
 | --- | --- | --- | --- | --- |
 | Wallet API | `Dockerfile` | `8080` | `5010` | `nomaos-wallet-api` |
 
-The image runs as a non-root user and includes OCI labels for version, commit SHA, and build date. The Docker build context excludes tests, docs, Git metadata, local credentials, deployment scripts, and the tracked Google service-account file.
+The image runs as a non-root user and includes OCI labels for version, commit SHA, and build date. The Docker build context excludes tests, docs, Git metadata, local credentials, and deployment scripts. Google service-account credentials must be supplied through Vault or a mounted file; credential JSON must never be committed.
 
 ## Workflows
 
