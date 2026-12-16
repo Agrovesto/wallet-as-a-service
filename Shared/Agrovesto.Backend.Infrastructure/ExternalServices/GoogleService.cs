@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Agrovesto.Backend.Core.Interfaces.Services;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using DriveFile = Google.Apis.Drive.v3.Data.File;
 
 namespace Agrovesto.Backend.Infrastructure.ExternalServices
 {
@@ -58,7 +59,7 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices
                     ? credentialsPath
                     : Path.Combine(environment.ContentRootPath, credentialsPath);
 
-                if (!File.Exists(fullCredentialsPath))
+                if (!System.IO.File.Exists(fullCredentialsPath))
                 {
                     throw new FileNotFoundException(
                         "Google Drive credentials file was not found. Configure GoogleDrive:CredentialsJson " +
@@ -322,5 +323,3 @@ namespace Agrovesto.Backend.Infrastructure.ExternalServices
     }
 
 }
-
-
