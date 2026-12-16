@@ -1,4 +1,4 @@
-# Input Financing on ECS Fargate
+# wallet Financing on ECS Fargate
 
 The production workflow is `.github/workflows/prod.yml`. It runs tests, builds the Docker image on pushes to `master`, pushes the immutable commit tag to ECR, registers a Fargate task definition, updates the configured ECS service, and waits for the service to become stable. The ECS service must already have its VPC subnets, security groups, load balancer/target group (if used), and desired count configured.
 
@@ -11,10 +11,10 @@ Create a protected GitHub Environment named `production`. The workflow uses AWS 
 | `PROD_ECR_REPOSITORY` | Existing ECR repository for this service |
 | `PROD_ECS_CLUSTER` | Target ECS cluster |
 | `PROD_ECS_SERVICE` | Target ECS service |
-| `PROD_ECS_TASK_FAMILY` | Task definition family; defaults to `input-financing-prod` |
+| `PROD_ECS_TASK_FAMILY` | Task definition family; defaults to `wallet-financing-prod` |
 | `ECS_EXECUTION_ROLE_ARN` | Environment-scoped ECS execution role (image pull, CloudWatch logs, and task secret retrieval) |
 | `ECS_TASK_ROLE_ARN` | Environment-scoped application task role (AWS API access at runtime) |
-| `PROD_ECS_LOG_GROUP` | CloudWatch log group; defaults to `/ecs/input-financing-prod` |
+| `PROD_ECS_LOG_GROUP` | CloudWatch log group; defaults to `/ecs/wallet-financing-prod` |
 | `PROD_VAULT_ADDR_SECRET_ARN` | Secrets Manager ARN supplying `VAULT_ADDR` to the task |
 | `PROD_VAULT_ROLE_ID_SECRET_ARN` | Secrets Manager ARN supplying the Vault AppRole role ID |
 | `PROD_VAULT_SECRET_ID_SECRET_ARN` | Secrets Manager ARN supplying the Vault AppRole secret ID |
@@ -36,24 +36,24 @@ The task definition template is `.github/ecs/task-definition.template.json`. It 
 The service authenticates with AppRole using `VAULT_ADDR`, `VAULT_ROLE_ID`, and `VAULT_SECRET_ID` injected into the task by ECS. The KV v2 mount is `kv`; production uses:
 
 ```text
-kv/input-financing/prod/appsetting
+kv/wallet-financing/prod/appsetting
 ```
 
 Development and staging use the staging secret:
 
 ```text
-kv/input-financing/staging/appsetting
+kv/wallet-financing/staging/appsetting
 ```
 
 `Vault:SecretPath` accepts the full mount-prefixed path. The host removes the mount prefix before calling VaultSharp. By default, `Development`/`dev` and `Staging` resolve to the `staging` path; `Production`/`prod` resolve to the `prod` path. Local `Development`/`dev` skips Vault unless `Vault:Enabled=true` is set. Store the normal application configuration keys there, including `ConnectionStrings:DefaultConnection`, `Redis:ConnectionString`, JWT settings, and `Outbox:TopicArn`. ECS injects the AppRole values and, if configured, OTLP authorization headers through Secrets Manager.
 
 ## Telemetry, logs, and availability
 
-- OpenTelemetry traces include ASP.NET Core requests, outbound `HttpClient` calls, and SQL client calls. The resource service name is `input-financing`. The endpoint and protocol are set through the standard `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_PROTOCOL` variables; production defaults to HTTP/protobuf through Alloy. The trace sampling ratio is configurable.
+- OpenTelemetry traces include ASP.NET Core requests, outbound `HttpClient` calls, and SQL client calls. The resource service name is `wallet-financing`. The endpoint and protocol are set through the standard `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_PROTOCOL` variables; production defaults to HTTP/protobuf through Alloy. The trace sampling ratio is configurable.
 - OpenTelemetry metrics are exposed for Prometheus scraping at `GET /metrics`. Restrict the endpoint to the private monitoring network/security group.
 - Health endpoints are `GET /health/live` (process-only liveness), `GET /health/ready` (readiness, including SQL Server), and `GET /health` (all registered checks). Health responses include process uptime in seconds. Docker/ECS container health checks use `/health/live` so a dependency outage does not cause a task-restart loop; configure the ECS load-balancer target-group health path as `/health/ready` so unready tasks stop receiving traffic.
 - Application logs are structured JSON on stdout and include `service_name`, `service_environment`, `trace_id`, and `span_id`. Legacy `ILogService` business logs use the same host logger rather than opening a separate Elasticsearch/file sink. ECS forwards stdout to the configured CloudWatch log group. The existing Promtail/Loki pipeline collects that task log stream and sends it to Alloy; this service does not push logs directly to Loki.
-- Prometheus scrape availability can be calculated from its `up` series, for example `100 * avg_over_time(up{job="input-financing"}[30d])`. The service also exposes a `service.uptime` gauge, rendered in Prometheus with a seconds unit.
+- Prometheus scrape availability can be calculated from its `up` series, for example `100 * avg_over_time(up{job="wallet-financing"}[30d])`. The service also exposes a `service.uptime` gauge, rendered in Prometheus with a seconds unit.
 
 ### Alloy and Loki endpoints
 
