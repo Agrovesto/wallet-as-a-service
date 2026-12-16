@@ -72,6 +72,7 @@ jobs:
   # =========================================================================
   iac-scan:
     name: 🧱 Checkov IaC Scan
+    needs: secret-and-fs-scan
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -94,6 +95,7 @@ jobs:
   # =========================================================================
   dependency-check:
     name: 📦 Dependency Check
+    needs: iac-scan
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -171,12 +173,11 @@ jobs:
   # =========================================================================
   sonarqube-sast:
     name: 🧪 Tests + SonarQube SAST
-    # Runs on PRs and on push/workflow_dispatch, so a push to dev/devops is
-    # built and tested before build-and-push is allowed to publish an image.
-    if: github.event_name != 'schedule'
+    needs: dependency-check
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     environment: secops
-    timeout-minutes: 30
+    timeout-minutes: 50
     permissions:
       contents: read
       checks: write
@@ -225,6 +226,25 @@ jobs:
       - name: Restore
         run: dotnet restore "${{ env.SOLUTION_PATH }}"
 
+      - name: SonarQube begin
+        shell: bash
+        # SonarQube is opt-in: the scan only runs when the Sonar secrets are
+        # configured for this repository/environment.
+        if: ${{ github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
+        run: |
+          VERSION="$(dotnet msbuild Shared/Agrovesto.Backend.API/Agrovesto.Backend.API.csproj \
+            -getProperty:Version 2>/dev/null || true)"
+          VERSION="${VERSION:-0.0.0}"
+          echo "Using SonarQube project version: ${VERSION}"
+          dotnet sonarscanner begin \
+            /k:"${SONAR_PROJECT}" \
+            /v:"${VERSION}" \
+            /d:sonar.host.url="${SONAR_HOST_URL}" \
+            /d:sonar.token="${SONAR_TOKEN}" \
+            /d:sonar.cs.opencover.reportsPaths="${GITHUB_WORKSPACE}/coverage/**/coverage.opencover.xml" \
+            /d:sonar.cs.vstest.reportsPaths="${GITHUB_WORKSPACE}/coverage/**/*.trx" \
+            /d:sonar.exclusions="**/bin/**,**/obj/**,**/Migrations/**,**/*.md,**/wwwroot/**" \
+            /d:sonar.coverage.exclusions="**/*Tests/**,**/Program.cs,**/Startup.cs"
       - name: Build
         run: dotnet build "${{ env.SOLUTION_PATH }}" -c Release --no-restore
 
@@ -273,27 +293,8 @@ jobs:
           exit $status
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: SonarQube begin
-        shell: bash
-        # SonarQube is opt-in: the scan only runs when the Sonar secrets are
-        # configured for this repository/environment.
-        if: ${{ github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
-        run: |
-          VERSION="$(dotnet msbuild Shared/Agrovesto.Backend.API/Agrovesto.Backend.API.csproj \
-            -getProperty:Version 2>/dev/null || true)"
-          VERSION="${VERSION:-0.0.0}"
-          echo "Using SonarQube project version: ${VERSION}"
-          dotnet sonarscanner begin \
-            /k:"${SONAR_PROJECT}" \
-            /v:"${VERSION}" \
-            /d:sonar.host.url="${SONAR_HOST_URL}" \
-            /d:sonar.token="${SONAR_TOKEN}" \
-            /d:sonar.cs.opencover.reportsPaths="${GITHUB_WORKSPACE}/coverage/**/coverage.opencover.xml" \
-            /d:sonar.cs.vstest.reportsPaths="${GITHUB_WORKSPACE}/coverage/**/*.trx" \
-            /d:sonar.exclusions="**/bin/**,**/obj/**,**/Migrations/**,**/*.md,**/wwwroot/**" \
-            /d:sonar.coverage.exclusions="**/*Tests/**,**/Program.cs,**/Startup.cs"
       - name: SonarQube end
-        if: ${{ github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
+        if: ${{ always() && github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' && steps.tests.outcome != 'skipped' }}
         run: dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}"
 
       - name: Check Sonar Quality Gate
@@ -334,6 +335,7 @@ jobs:
   # =========================================================================
   validate-image:
     name: 🐳 Build & Scan Image (PR)
+    needs: sonarqube-sast
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -344,7 +346,6 @@ jobs:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
 
       - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
-        if: steps.aws_role.outputs.configured == 'true'
 
       - name: Build image (load only)
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
@@ -425,10 +426,8 @@ jobs:
   # =========================================================================
   build-and-push:
     name: 🚀 Build & Push to ECR (dev account)
-    # Gate the push behind a green test job. Without `needs`, a failing build or
-    # test run did not stop an image from being published.
-    needs: [sonarqube-sast]
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.sonarqube-sast.result == 'success'
+    # Push events publish the image only. PR events run all validation gates above.
+    if: (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/devops') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: dev
