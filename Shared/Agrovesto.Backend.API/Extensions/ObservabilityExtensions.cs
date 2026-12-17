@@ -162,13 +162,11 @@ public static class ObservabilityExtensions
         this TracerProviderBuilder builder,
         OpenTelemetryOptions options)
     {
-        if (!string.IsNullOrWhiteSpace(options.Endpoint))
+        var endpoint = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT");
+        if (string.IsNullOrWhiteSpace(endpoint)) endpoint = options.Endpoint;
+        if (!string.IsNullOrWhiteSpace(endpoint))
         {
-            builder.AddOtlpExporter(exporter =>
-            {
-                exporter.Endpoint = new Uri(options.Endpoint);
-                exporter.Protocol = OtlpExportProtocol.Grpc;
-            });
+            builder.AddOtlpExporter(exporter => ConfigureOtlpExporter(exporter, endpoint));
         }
 
         if (options.ConsoleExporter)
@@ -194,6 +192,19 @@ public static class ObservabilityExtensions
             builder.AddConsoleExporter();
 
         return builder;
+    }
+
+    private static void ConfigureOtlpExporter(OtlpExporterOptions exporter, string endpoint)
+    {
+        exporter.Endpoint = new Uri(endpoint);
+        var protocol = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_PROTOCOL");
+        exporter.Protocol = string.Equals(protocol, "grpc", StringComparison.OrdinalIgnoreCase)
+            ? OtlpExportProtocol.Grpc
+            : OtlpExportProtocol.HttpProtobuf;
+
+        var headers = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_HEADERS");
+        if (!string.IsNullOrWhiteSpace(headers))
+            exporter.Headers = headers;
     }
 
     private static LogEventLevel ParseLogLevel(string value) =>
