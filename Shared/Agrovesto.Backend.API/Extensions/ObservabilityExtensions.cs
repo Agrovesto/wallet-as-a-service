@@ -98,7 +98,8 @@ public static class ObservabilityExtensions
             if (string.IsNullOrWhiteSpace(deploymentEnvironment))
                 deploymentEnvironment = builder.Environment.EnvironmentName;
             resource.AddAttributes([
-                new KeyValuePair<string, object>("deployment.environment.name", deploymentEnvironment)
+                new KeyValuePair<string, object>("deployment.environment.name", deploymentEnvironment),
+                new KeyValuePair<string, object>("service.namespace", "agrovesto")
             ]);
         }
 
@@ -179,13 +180,11 @@ public static class ObservabilityExtensions
         this MeterProviderBuilder builder,
         OpenTelemetryOptions options)
     {
-        if (!string.IsNullOrWhiteSpace(options.Endpoint))
+        var endpoint = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT");
+        if (string.IsNullOrWhiteSpace(endpoint)) endpoint = options.Endpoint;
+        if (!string.IsNullOrWhiteSpace(endpoint))
         {
-            builder.AddOtlpExporter(exporter =>
-            {
-                exporter.Endpoint = new Uri(options.Endpoint);
-                exporter.Protocol = OtlpExportProtocol.Grpc;
-            });
+            builder.AddOtlpExporter(exporter => ConfigureOtlpExporter(exporter, endpoint));
         }
 
         if (options.ConsoleExporter)
