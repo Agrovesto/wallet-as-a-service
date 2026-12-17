@@ -16,5 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Shared\Agrovesto.Backend.API\Agrovesto.Backend.API.csproj" />
+      <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+      <PackageReference Include="System.Text.Json" Version="11.0.1" />
   </ItemGroup>
 </Project>
