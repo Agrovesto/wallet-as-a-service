@@ -126,18 +126,18 @@ HEALTHCHECK --interval=30s \
   --timeout=5s \
   --start-period=60s \
   --retries=3 \
-  CMD port="$${ASPNETCORE_URLS:-}"; \
-      if [ -n "$$port" ]; then \
-        port="$${port%%;*}"; \
-        port="$${port##*:}"; \
+  CMD port="${ASPNETCORE_URLS:-}"; \
+      if [ -n "$port" ]; then \
+        port="${port%%;*}"; \
+        port="${port##*:}"; \
       else \
-        port="$${ASPNETCORE_HTTP_PORTS:-8080}"; \
-        port="$${port%%;*}"; \
+        port="${ASPNETCORE_HTTP_PORTS:-8080}"; \
+        port="${port%%;*}"; \
       fi; \
-      port="$${port%%/*}"; \
-      case "$$port" in *[!0-9]*|'') port=8080 ;; esac; \
-      port="$${HEALTHCHECK_PORT:-$$port}"; \
-      curl --fail --silent --max-time 4 "http://127.0.0.1:$$port/health/live" || exit 1
+      port="${port%%/*}"; \
+      case "$port" in *[!0-9]*|'') port=8080 ;; esac; \
+      port="${HEALTHCHECK_PORT:-$port}"; \
+      curl --fail --silent --show-error --max-time 4 "http://127.0.0.1:$port/health/live" || exit 1
 ########################################
 # NON-ROOT
 ########################################
