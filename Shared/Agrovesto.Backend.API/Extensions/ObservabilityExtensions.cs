@@ -11,6 +11,7 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Serilog;
 using Serilog.Events;
+using Serilog.Formatting.Json;
 
 namespace Agrovesto.Backend.API.Extensions;
 
@@ -25,8 +26,7 @@ public static class ObservabilityExtensions
             .Enrich.FromLogContext()
             .Enrich.WithProperty("ServiceName", serviceName)
             .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
-            .WriteTo.Console(outputTemplate:
-                "[{Timestamp:HH:mm:ss} {Level:u3}] [{ServiceName}] [{TraceId}] [{SpanId}] {Message:lj}{NewLine}{Exception}");
+            .WriteTo.Console(new JsonFormatter(renderMessage: true));
 
         var filePath = builder.Configuration["Serilog:FilePath"];
         if (string.IsNullOrWhiteSpace(filePath))
