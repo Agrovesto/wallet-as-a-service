@@ -10,9 +10,9 @@ public static class HealthCheckResponseWriter
         context.Response.ContentType = "application/json; charset=utf-8";
         context.Response.Headers.CacheControl = "no-store";
 
-        var configuration = context.RequestServices.GetService<IConfiguration>();
-        var environment = context.RequestServices.GetService<IHostEnvironment>();
-        var uptime = context.RequestServices.GetService<IApplicationUptime>()?.GetUptime().TotalSeconds ?? 0d;
+        var configuration = context.RequestServices?.GetService<IConfiguration>();
+        var environment = context.RequestServices?.GetService<IHostEnvironment>();
+        var uptime = context.RequestServices?.GetService<IApplicationUptime>()?.GetUptime().TotalSeconds ?? 0d;
         var serviceName = Environment.GetEnvironmentVariable("OTEL_SERVICE_NAME")
             ?? configuration?["OTEL_SERVICE_NAME"]
             ?? "wallet-api";
@@ -23,7 +23,7 @@ public static class HealthCheckResponseWriter
         return context.Response.WriteAsJsonAsync(new
         {
             status = report.Status.ToString(),
-            ready = report.Entries.Count > 0 && report.Status != HealthStatus.Unhealthy,
+            ready = report.Status != HealthStatus.Unhealthy,
             service = serviceName,
             version = serviceVersion,
             environment = environment?.EnvironmentName
