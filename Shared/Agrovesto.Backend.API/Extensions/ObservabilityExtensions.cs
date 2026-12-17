@@ -116,6 +116,7 @@ public static class ObservabilityExtensions
                     instrumentation.RecordException = true;
                 })
                 .AddHttpClientInstrumentation()
+                .AddSqlClientInstrumentation(o => o.SetDbStatementForText = false)
                 .AddSource(NomaosDiagnostics.ActivitySourceName)
                 .ConfigureTracingExporter(options))
             .WithMetrics(metrics => metrics
@@ -123,6 +124,7 @@ public static class ObservabilityExtensions
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
                 .AddRuntimeInstrumentation()
+                .AddProcessInstrumentation()
                 .AddMeter(NomaosDiagnostics.MeterName)
                 .ConfigureMetricsExporter(options));
 
