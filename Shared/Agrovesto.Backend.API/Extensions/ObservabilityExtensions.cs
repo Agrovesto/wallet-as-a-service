@@ -124,7 +124,6 @@ public static class ObservabilityExtensions
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
                 .AddRuntimeInstrumentation()
-                .AddProcessInstrumentation()
                 .AddMeter(NomaosDiagnostics.MeterName)
                 .ConfigureMetricsExporter(options));
 
