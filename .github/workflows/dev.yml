@@ -23,7 +23,7 @@ env:
   ECR_REPOSITORY: agrovesto-dev-wallet
   APP_NAME: wallet-api
   DOTNET_VERSION: 8.0.425
-  DOTNET_SDK_VERSION: 8.0.425
+  DOTNET_SDK_VERSION: 10.0.405
   SOLUTION_PATH: Nomaos.Wallet.sln
   TEST_PROJECT: tests/Agrovesto.Backend.UnitTests/Agrovesto.Backend.UnitTests.csproj
   DOTNET_NOLOGO: true
