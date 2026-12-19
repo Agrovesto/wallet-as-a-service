@@ -11,6 +11,7 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Serilog;
 using Serilog.Events;
+using Serilog.Core;
 using Serilog.Sinks.OpenTelemetry;
 
 namespace Agrovesto.Backend.API.Extensions;
@@ -25,6 +26,7 @@ public static class ObservabilityExtensions
             .MinimumLevel.Is(ParseLogLevel(minimumLevel))
             .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
             .Enrich.FromLogContext()
+            .Enrich.With(new ActivityTraceEnricher())
             .Enrich.WithProperty("ServiceName", serviceName)
             .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
             .WriteTo.Console(outputTemplate:
@@ -241,4 +243,18 @@ public static class ObservabilityExtensions
         Enum.TryParse<LogEventLevel>(value, ignoreCase: true, out var level)
             ? level
             : LogEventLevel.Information;
+}
+
+
+internal sealed class ActivityTraceEnricher : ILogEventEnricher
+{
+    public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory)
+    {
+        var activity = Activity.Current;
+        if (activity is null || activity.IdFormat != ActivityIdFormat.W3C)
+            return;
+
+        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("TraceId", activity.TraceId.ToHexString()));
+        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("SpanId", activity.SpanId.ToHexString()));
+    }
 }
