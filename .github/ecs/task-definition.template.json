@@ -12,7 +12,7 @@
   },
   "containerDefinitions": [
     {
-      "name": "wallet-api",
+      "name": "wallet",
       "image": "__IMAGE_URI__",
       "essential": true,
       "portMappings": [
