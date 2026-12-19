@@ -198,8 +198,8 @@ public static class ObservabilityExtensions
             options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
             {
                 var activity = Activity.Current;
-                diagnosticContext.Set("TraceId", activity?.TraceId.ToString());
-                diagnosticContext.Set("SpanId", activity?.SpanId.ToString());
+                diagnosticContext.Set("trace_id", activity?.TraceId.ToString());
+                diagnosticContext.Set("span_id", activity?.SpanId.ToString());
             };
         });
 
@@ -261,7 +261,7 @@ internal sealed class ActivityTraceEnricher : ILogEventEnricher
         if (activity is null || activity.IdFormat != ActivityIdFormat.W3C)
             return;
 
-        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("TraceId", activity.TraceId.ToHexString()));
-        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("SpanId", activity.SpanId.ToHexString()));
+        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("trace_id", activity.TraceId.ToHexString()));
+        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("span_id", activity.SpanId.ToHexString()));
     }
 }
