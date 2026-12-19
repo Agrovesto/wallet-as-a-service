@@ -9,6 +9,10 @@ public sealed class NomaosVaultOptions
     public string RoleId { get; set; } = string.Empty;
     public string SecretId { get; set; } = string.Empty;
     public string SecretPath { get; set; } = string.Empty;
+    public string AuthMethod { get; set; } = "approle";
+    public string AwsRole { get; set; } = string.Empty;
+    public string AwsRegion { get; set; } = string.Empty;
+    public string AwsIamServerId { get; set; } = string.Empty;
     public int ReloadIntervalSeconds { get; set; } = 300;
 
     public void Validate()

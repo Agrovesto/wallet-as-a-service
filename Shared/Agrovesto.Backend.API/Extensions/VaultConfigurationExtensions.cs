@@ -2,6 +2,7 @@ using Agrovesto.Backend.API.Configuration;
 using VaultSharp;
 using VaultSharp.Extensions.Configuration;
 using VaultSharp.V1.AuthMethods.AppRole;
+using Agrovesto.Backend.API.Vault;
 
 namespace Agrovesto.Backend.API.Extensions;
 
@@ -18,10 +19,14 @@ public static class VaultConfigurationExtensions
 
         options.Validate();
 
+        var authMethod = options.AuthMethod.Equals("aws", StringComparison.OrdinalIgnoreCase)
+            ? VaultAwsIamAuth.Create(options.Address, options.AwsRole, options.AwsRegion, options.AwsIamServerId)
+            : new AppRoleAuthMethodInfo(options.RoleId, options.SecretId);
+
         return builder.AddVaultConfiguration(
             () => new VaultOptions(
                 options.Address,
-                new AppRoleAuthMethodInfo(options.RoleId, options.SecretId),
+                authMethod,
                 reloadOnChange: true,
                 reloadCheckIntervalSeconds: options.ReloadIntervalSeconds),
             options.SecretPath,

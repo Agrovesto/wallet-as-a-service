@@ -46,6 +46,40 @@ public class NomaosVaultOptionsTests
         Assert.Contains("ReloadIntervalSeconds", exception.Message);
     }
 
+    [Fact]
+    public void Validate_AcceptsAwsIamWithoutAppRoleCredentials()
+    {
+        var options = new NomaosVaultOptions
+        {
+            Enabled = true,
+            Address = "https://vault.example.test",
+            SecretPath = "wallet/prod/appsettings",
+            AuthMethod = "aws",
+            AwsRole = "wallet",
+            AwsRegion = "eu-west-1",
+            AwsIamServerId = "agrovesto-prod-vault"
+        };
+
+        options.Validate();
+    }
+
+    [Fact]
+    public void Validate_RejectsAwsIamWithoutServerId()
+    {
+        var options = new NomaosVaultOptions
+        {
+            Enabled = true,
+            Address = "https://vault.example.test",
+            SecretPath = "wallet/prod/appsettings",
+            AuthMethod = "aws",
+            AwsRole = "wallet",
+            AwsRegion = "eu-west-1"
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>(options.Validate);
+        Assert.Contains("AwsIamServerId", exception.Message);
+    }
+
     private static NomaosVaultOptions CreateValidOptions() => new()
     {
         Enabled = true,
