@@ -13,6 +13,7 @@ using Serilog;
 using Serilog.Events;
 using Serilog.Core;
 using Serilog.Sinks.OpenTelemetry;
+using Serilog.Formatting.Json;
 
 namespace Agrovesto.Backend.API.Extensions;
 
@@ -27,10 +28,10 @@ public static class ObservabilityExtensions
             .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
             .Enrich.FromLogContext()
             .Enrich.With(new ActivityTraceEnricher())
-            .Enrich.WithProperty("ServiceName", serviceName)
-            .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
-            .WriteTo.Console(outputTemplate:
-                "[{Timestamp:HH:mm:ss} {Level:u3}] [{ServiceName}] [{TraceId}] [{SpanId}] {Message:lj}{NewLine}{Exception}");
+            .Enrich.WithProperty("service_name", serviceName)
+            .Enrich.WithProperty("service_namespace", "agrovesto")
+            .Enrich.WithProperty("deployment_environment", builder.Environment.EnvironmentName)
+            .WriteTo.Console(new JsonFormatter(renderMessage: true));
 
         var filePath = builder.Configuration["Serilog:FilePath"];
         if (string.IsNullOrWhiteSpace(filePath))
