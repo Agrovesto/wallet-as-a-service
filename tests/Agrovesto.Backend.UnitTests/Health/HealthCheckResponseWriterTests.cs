@@ -41,7 +41,13 @@ public class HealthCheckResponseWriterTests
         var check = Assert.Single(root.GetProperty("checks").EnumerateArray());
         Assert.Equal("database", check.GetProperty("name").GetString());
         Assert.Equal(HealthStatus.Healthy, ParseStatus(check.GetProperty("status")));
-        Assert.Equal("Database is reachable", check.GetProperty("description").GetString());
+        Assert.Equal("Check passed", check.GetProperty("description").GetString());
+        Assert.True(root.GetProperty("ready").GetBoolean());
+        Assert.Equal("wallet-api", root.GetProperty("service").GetString());
+        Assert.True(root.TryGetProperty("totalDurationMs", out _));
+        Assert.True(root.TryGetProperty("uptimeSeconds", out _));
+        Assert.True(check.TryGetProperty("durationMs", out _));
+        Assert.False(check.TryGetProperty("data", out _));
     }
 
     private static HealthStatus ParseStatus(JsonElement element) =>
