@@ -25,7 +25,6 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using OfficeOpenXml;
 using QuestPDF.Infrastructure;
-using SixLabors.ImageSharp;
 using System;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;

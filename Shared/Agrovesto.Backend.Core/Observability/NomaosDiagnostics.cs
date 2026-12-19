@@ -40,16 +40,24 @@ public static class NomaosMetrics
         int statusCode,
         double durationSeconds)
     {
-        var tags = new TagList
+        // TagList is mutable and listener callbacks may enumerate the supplied
+        // collection while the next instrument is being recorded. Give each
+        // instrument its own value so one callback cannot race the other.
+        ApiRequestCounter.Add(1, new TagList
         {
             { "controller", controller },
             { "action", action },
             { "outcome", outcome },
             { "status_code", statusCode }
-        };
+        });
 
-        ApiRequestCounter.Add(1, tags);
-        ApiRequestDuration.Record(durationSeconds, tags);
+        ApiRequestDuration.Record(durationSeconds, new TagList
+        {
+            { "controller", controller },
+            { "action", action },
+            { "outcome", outcome },
+            { "status_code", statusCode }
+        });
     }
 
     public static void RecordWalletWebhook(string provider, string outcome)
