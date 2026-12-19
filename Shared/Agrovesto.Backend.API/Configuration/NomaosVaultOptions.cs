@@ -23,11 +23,26 @@ public sealed class NomaosVaultOptions
         if (string.IsNullOrWhiteSpace(Address))
             throw new InvalidOperationException("Vault:Address must be configured when Vault is enabled.");
 
-        if (string.IsNullOrWhiteSpace(RoleId))
-            throw new InvalidOperationException("Vault:RoleId must be configured when Vault is enabled.");
+        if (!AuthMethod.Equals("approle", StringComparison.OrdinalIgnoreCase) &&
+            !AuthMethod.Equals("aws", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Vault:AuthMethod must be either 'approle' or 'aws'.");
 
-        if (string.IsNullOrWhiteSpace(SecretId))
-            throw new InvalidOperationException("Vault:SecretId must be configured when Vault is enabled.");
+        if (AuthMethod.Equals("aws", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(AwsRole))
+                throw new InvalidOperationException("Vault:AwsRole must be configured for AWS IAM authentication.");
+            if (string.IsNullOrWhiteSpace(AwsRegion))
+                throw new InvalidOperationException("Vault:AwsRegion must be configured for AWS IAM authentication.");
+            if (string.IsNullOrWhiteSpace(AwsIamServerId))
+                throw new InvalidOperationException("Vault:AwsIamServerId must be configured for AWS IAM authentication.");
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(RoleId))
+                throw new InvalidOperationException("Vault:RoleId must be configured when AppRole authentication is enabled.");
+            if (string.IsNullOrWhiteSpace(SecretId))
+                throw new InvalidOperationException("Vault:SecretId must be configured when AppRole authentication is enabled.");
+        }
 
         if (string.IsNullOrWhiteSpace(SecretPath))
             throw new InvalidOperationException("Vault:SecretPath must be configured when Vault is enabled.");
