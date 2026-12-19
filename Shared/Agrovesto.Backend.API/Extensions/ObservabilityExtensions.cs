@@ -155,7 +155,6 @@ public static class ObservabilityExtensions
                 .AddHttpClientInstrumentation()
                 .AddSqlClientInstrumentation(options =>
                 {
-                    options.SetDbStatementForText = false;
                     options.RecordException = false;
                 })
                 .AddSource(NomaosDiagnostics.ActivitySourceName)
