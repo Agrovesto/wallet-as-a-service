@@ -9,7 +9,7 @@ public static class HealthCheckResponseWriter
     {
         context.Response.ContentType = "application/json";
 
-        var uptimeSeconds = context.RequestServices.GetService<IApplicationUptime>()?
+        var uptimeSeconds = context.RequestServices?.GetService<IApplicationUptime>()?
             .GetUptime().TotalSeconds ?? 0d;
 
         context.Response.Headers.CacheControl = "no-store";
