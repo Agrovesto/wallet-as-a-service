@@ -159,7 +159,11 @@ jobs:
 
             # 4. Preserve only the documented SixLabors.ImageSharp 3.1.11 exception.
             # All other High/Critical vulnerable packages remain blocking.
-            GATE_OUTPUT="$(printf '%s\n' "$VULN_OUTPUT" | awk '
+            # Ignore only the restore-warning lines for the documented ImageSharp 3.1.11
+            # exception; all other NU1902/NU1903 warnings and package findings stay blocking.
+            FILTERED_OUTPUT="$(printf '%s\n' "$VULN_OUTPUT" |
+              grep -vE "warning NU190[23]: Package 'SixLabors\\.ImageSharp'")"
+            GATE_OUTPUT="$(printf '%s\n' "$FILTERED_OUTPUT" | awk '
               /^[ \t]*>[ \t]/ {
                 skip = ($0 ~ /^[ \t]*>[ \t]+SixLabors\.ImageSharp[ \t]/) ? 1 : 0
               }
