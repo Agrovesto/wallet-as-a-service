@@ -6,6 +6,7 @@ using AWS.Logger;
 using AWS.Logger.SeriLog;
 using OpenTelemetry;
 using OpenTelemetry.Exporter;
+using OpenTelemetry.Context.Propagation;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -121,6 +122,10 @@ public static class ObservabilityExtensions
         if (!options.Enabled || builder.Configuration.GetValue<bool>("OTEL_SDK_DISABLED"))
             return builder;
 
+        Activity.DefaultIdFormat = ActivityIdFormat.W3C;
+        Activity.ForceDefaultIdFormat = true;
+        Sdk.SetDefaultTextMapPropagator(new TraceContextPropagator());
+
         var serviceVersion = builder.Configuration["ServiceVersion"];
         if (string.IsNullOrWhiteSpace(serviceVersion))
             serviceVersion = Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "1.0.0";
@@ -154,12 +159,16 @@ public static class ObservabilityExtensions
                 {
                     instrumentation.RecordException = false;
                 })
-                .AddHttpClientInstrumentation()
+                .AddHttpClientInstrumentation(instrumentation =>
+                {
+                    instrumentation.RecordException = false;
+                })
                 .AddSqlClientInstrumentation(options =>
                 {
                     options.RecordException = false;
                 })
                 .AddSource(NomaosDiagnostics.ActivitySourceName)
+                .AddProcessor(new SensitiveTelemetryProcessor())
                 .ConfigureTracingExporter(
                     options,
                     !string.Equals(builder.Configuration["OTEL_TRACES_EXPORTER"], "none", StringComparison.OrdinalIgnoreCase)))
@@ -216,8 +225,7 @@ public static class ObservabilityExtensions
         {
             builder.AddOtlpExporter(exporter =>
             {
-                exporter.Endpoint = new Uri(options.Endpoint);
-                exporter.Protocol = OtlpExportProtocol.Grpc;
+                ConfigureOtlpExporter(exporter, options.Endpoint, "traces");
             });
         }
 
@@ -236,8 +244,7 @@ public static class ObservabilityExtensions
         {
             builder.AddOtlpExporter(exporter =>
             {
-                exporter.Endpoint = new Uri(options.Endpoint);
-                exporter.Protocol = OtlpExportProtocol.Grpc;
+                ConfigureOtlpExporter(exporter, options.Endpoint, "metrics");
             });
         }
 
@@ -245,6 +252,41 @@ public static class ObservabilityExtensions
             builder.AddConsoleExporter();
 
         return builder;
+    }
+
+    private static void ConfigureOtlpExporter(OtlpExporterOptions exporter, string endpoint, string signal)
+    {
+        var protocol = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_PROTOCOL") ?? "grpc";
+        exporter.Protocol = protocol.Equals("http/protobuf", StringComparison.OrdinalIgnoreCase)
+            ? OtlpExportProtocol.HttpProtobuf
+            : protocol.Equals("grpc", StringComparison.OrdinalIgnoreCase)
+                ? OtlpExportProtocol.Grpc
+                : throw new InvalidOperationException("Unsupported OTEL_EXPORTER_OTLP_PROTOCOL.");
+
+        if (exporter.Protocol == OtlpExportProtocol.HttpProtobuf &&
+            !endpoint.TrimEnd('/').EndsWith($"/v1/{signal}", StringComparison.OrdinalIgnoreCase))
+            endpoint = $"{endpoint.TrimEnd('/')}/v1/{signal}";
+
+        exporter.Endpoint = new Uri(endpoint);
+        var headers = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_HEADERS");
+        if (!string.IsNullOrWhiteSpace(headers))
+            exporter.Headers = headers;
+    }
+
+    private sealed class SensitiveTelemetryProcessor : BaseProcessor<Activity>
+    {
+        public override void OnEnd(Activity activity)
+        {
+            foreach (var tag in activity.TagObjects.ToArray())
+            {
+                if (tag.Key is "url.full" or "url.query" or "url.path" or "http.url" or "http.target"
+                    or "db.statement" or "db.query.text" or "db.query.summary"
+                    || tag.Key.StartsWith("http.request.header.", StringComparison.OrdinalIgnoreCase)
+                    || tag.Key.StartsWith("http.response.header.", StringComparison.OrdinalIgnoreCase))
+                    activity.SetTag(tag.Key, null);
+            }
+            base.OnEnd(activity);
+        }
     }
 
     private static LogEventLevel ParseLogLevel(string value) =>

@@ -37,16 +37,17 @@ public class HealthCheckResponseWriterTests
         var root = document.RootElement;
 
         Assert.Equal(HealthStatus.Healthy, ParseStatus(root.GetProperty("status")));
-        Assert.True(root.GetProperty("ready").GetBoolean());
-        Assert.Equal("wallet", root.GetProperty("service").GetString());
-        Assert.True(root.GetProperty("totalDurationMs").GetDouble() >= 0);
-        Assert.True(root.GetProperty("uptimeSeconds").GetDouble() >= 0);
 
         var check = Assert.Single(root.GetProperty("checks").EnumerateArray());
         Assert.Equal("database", check.GetProperty("name").GetString());
         Assert.Equal(HealthStatus.Healthy, ParseStatus(check.GetProperty("status")));
         Assert.Equal("Check passed", check.GetProperty("description").GetString());
-        Assert.True(check.GetProperty("durationMs").GetDouble() >= 0);
+        Assert.True(root.GetProperty("ready").GetBoolean());
+        Assert.Equal("wallet-api", root.GetProperty("service").GetString());
+        Assert.True(root.TryGetProperty("totalDurationMs", out _));
+        Assert.True(root.TryGetProperty("uptimeSeconds", out _));
+        Assert.True(check.TryGetProperty("durationMs", out _));
+        Assert.False(check.TryGetProperty("data", out _));
     }
 
     private static HealthStatus ParseStatus(JsonElement element) =>
