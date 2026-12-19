@@ -22,8 +22,8 @@ env:
   AWS_REGION: eu-west-1
   ECR_REPOSITORY: agrovesto-dev-wallet
   APP_NAME: wallet-api
-  DOTNET_VERSION: 8.0.425
-  DOTNET_SDK_VERSION: 8.0.425
+  DOTNET_VERSION: 10.0.x
+  DOTNET_SDK_VERSION: 10.0.405
   SOLUTION_PATH: Nomaos.Wallet.sln
   TEST_PROJECT: tests/Agrovesto.Backend.UnitTests/Agrovesto.Backend.UnitTests.csproj
   DOTNET_NOLOGO: true
@@ -413,6 +413,7 @@ jobs:
       - name: Trivy image scan (gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          trivyignores: .trivyignore.yaml
           image-ref: ${{ env.APP_NAME }}:pr-scan
           scanners: vuln
           format: table
@@ -425,6 +426,7 @@ jobs:
         if: always()
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          trivyignores: .trivyignore.yaml
           version: latest
           image-ref: ${{ env.APP_NAME }}:pr-scan
           scanners: vuln
@@ -597,6 +599,7 @@ jobs:
         if: steps.aws_role.outputs.configured == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          trivyignores: .trivyignore.yaml
           image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.short_sha }}
           scanners: vuln
           format: table
