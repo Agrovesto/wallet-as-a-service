@@ -12,6 +12,7 @@ using OpenTelemetry.Trace;
 using Serilog;
 using Serilog.Events;
 using Serilog.Formatting.Json;
+using Serilog.Sinks.OpenTelemetry;
 
 namespace Agrovesto.Backend.API.Extensions;
 
@@ -19,6 +20,7 @@ public static class ObservabilityExtensions
 {
     public static WebApplicationBuilder AddNomaosSerilog(this WebApplicationBuilder builder, string serviceName)
     {
+        serviceName = builder.Configuration["OTEL_SERVICE_NAME"] ?? serviceName;
         var minimumLevel = builder.Configuration["Serilog:MinimumLevel"] ?? "Information";
         var loggerConfiguration = new LoggerConfiguration()
             .MinimumLevel.Is(ParseLogLevel(minimumLevel))
@@ -66,6 +68,39 @@ public static class ObservabilityExtensions
             restrictedToMinimumLevel: LogEventLevel.Information);
         }
 
+        // Production sends Serilog events directly to Alloy over OTLP. Dev keeps
+        // stdout as its single path because the EC2 Alloy agent tails Docker logs.
+        if (string.Equals(builder.Configuration["OTEL_LOGS_EXPORTER"], "otlp", StringComparison.OrdinalIgnoreCase))
+        {
+            var endpoint = builder.Configuration["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"]
+                ?? builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
+            if (string.IsNullOrWhiteSpace(endpoint))
+                throw new InvalidOperationException("OTEL_LOGS_EXPORTER=otlp requires an OTLP endpoint.");
+
+            var protocol = builder.Configuration["OTEL_EXPORTER_OTLP_PROTOCOL"] ?? "grpc";
+            var otlpProtocol = protocol.Equals("http/protobuf", StringComparison.OrdinalIgnoreCase)
+                ? OtlpProtocol.HttpProtobuf
+                : protocol.Equals("grpc", StringComparison.OrdinalIgnoreCase)
+                    ? OtlpProtocol.Grpc
+                    : throw new InvalidOperationException("Unsupported OTEL_EXPORTER_OTLP_PROTOCOL.");
+
+            if (otlpProtocol == OtlpProtocol.HttpProtobuf && !endpoint.TrimEnd('/').EndsWith("/v1/logs", StringComparison.OrdinalIgnoreCase))
+                endpoint = $"{endpoint.TrimEnd('/')}/v1/logs";
+
+            loggerConfiguration.WriteTo.OpenTelemetry(options =>
+            {
+                options.Endpoint = endpoint;
+                options.Protocol = otlpProtocol;
+                options.OnBeginSuppressInstrumentation = OpenTelemetry.SuppressInstrumentationScope.Begin;
+                options.ResourceAttributes = new Dictionary<string, object>
+                {
+                    ["service.name"] = serviceName,
+                    ["service.namespace"] = "agrovesto",
+                    ["deployment.environment.name"] = builder.Environment.EnvironmentName
+                };
+            });
+        }
+
         Log.Logger = loggerConfiguration.CreateLogger();
         builder.Host.UseSerilog();
         builder.Services.AddSingleton<Serilog.ILogger>(Log.Logger);
@@ -77,10 +112,11 @@ public static class ObservabilityExtensions
         this WebApplicationBuilder builder,
         string serviceName)
     {
+        serviceName = builder.Configuration["OTEL_SERVICE_NAME"] ?? serviceName;
         var options = builder.Configuration.GetSection(OpenTelemetryOptions.SectionName)
             .Get<OpenTelemetryOptions>() ?? new OpenTelemetryOptions();
 
-        if (!options.Enabled)
+        if (!options.Enabled || builder.Configuration.GetValue<bool>("OTEL_SDK_DISABLED"))
             return builder;
 
         var serviceVersion = builder.Configuration["ServiceVersion"];
