@@ -126,6 +126,7 @@ public static class ObservabilityExtensions
 
         void ConfigureResource(ResourceBuilder resource)
         {
+            resource.AddEnvironmentVariableDetector();
             resource.AddService(
                 serviceName,
                 serviceVersion: serviceVersion,
@@ -150,7 +151,7 @@ public static class ObservabilityExtensions
                 .ConfigureResource(ConfigureResource)
                 .AddAspNetCoreInstrumentation(instrumentation =>
                 {
-                    instrumentation.RecordException = true;
+                    instrumentation.RecordException = false;
                 })
                 .AddHttpClientInstrumentation()
                 .AddSqlClientInstrumentation(options =>
@@ -158,14 +159,18 @@ public static class ObservabilityExtensions
                     options.RecordException = false;
                 })
                 .AddSource(NomaosDiagnostics.ActivitySourceName)
-                .ConfigureTracingExporter(options))
+                .ConfigureTracingExporter(
+                    options,
+                    !string.Equals(builder.Configuration["OTEL_TRACES_EXPORTER"], "none", StringComparison.OrdinalIgnoreCase)))
             .WithMetrics(metrics => metrics
                 .ConfigureResource(ConfigureResource)
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
                 .AddRuntimeInstrumentation()
                 .AddMeter(NomaosDiagnostics.MeterName)
-                .ConfigureMetricsExporter(options));
+                .ConfigureMetricsExporter(
+                    options,
+                    !string.Equals(builder.Configuration["OTEL_METRICS_EXPORTER"], "none", StringComparison.OrdinalIgnoreCase)));
 
         return builder;
     }
@@ -174,6 +179,9 @@ public static class ObservabilityExtensions
     {
         app.UseSerilogRequestLogging(options =>
         {
+            // Avoid recording raw request paths, query data, client IPs or user agents.
+            // ASP.NET Core spans still carry the route template and status safely.
+            options.MessageTemplate = "HTTP {RequestMethod} responded {StatusCode} in {Elapsed:0.0000} ms";
             options.GetLevel = (httpContext, elapsed, exception) =>
             {
                 if (httpContext.Request.Path.StartsWithSegments("/health"))
@@ -192,8 +200,6 @@ public static class ObservabilityExtensions
                 var activity = Activity.Current;
                 diagnosticContext.Set("TraceId", activity?.TraceId.ToString());
                 diagnosticContext.Set("SpanId", activity?.SpanId.ToString());
-                diagnosticContext.Set("ClientIP", httpContext.Connection.RemoteIpAddress?.ToString());
-                diagnosticContext.Set("UserAgent", httpContext.Request.Headers.UserAgent.ToString());
             };
         });
 
@@ -202,9 +208,10 @@ public static class ObservabilityExtensions
 
     private static TracerProviderBuilder ConfigureTracingExporter(
         this TracerProviderBuilder builder,
-        OpenTelemetryOptions options)
+        OpenTelemetryOptions options,
+        bool exporterEnabled)
     {
-        if (!string.IsNullOrWhiteSpace(options.Endpoint))
+        if (exporterEnabled && !string.IsNullOrWhiteSpace(options.Endpoint))
         {
             builder.AddOtlpExporter(exporter =>
             {
@@ -221,9 +228,10 @@ public static class ObservabilityExtensions
 
     private static MeterProviderBuilder ConfigureMetricsExporter(
         this MeterProviderBuilder builder,
-        OpenTelemetryOptions options)
+        OpenTelemetryOptions options,
+        bool exporterEnabled)
     {
-        if (!string.IsNullOrWhiteSpace(options.Endpoint))
+        if (exporterEnabled && !string.IsNullOrWhiteSpace(options.Endpoint))
         {
             builder.AddOtlpExporter(exporter =>
             {
