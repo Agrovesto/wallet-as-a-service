@@ -10,7 +10,7 @@ public static class HealthCheckResponseWriter
         context.Response.ContentType = "application/json";
 
         var uptimeSeconds = context.RequestServices.GetService<IApplicationUptime>()?
-            .GetUptime().TotalSeconds;
+            .GetUptime().TotalSeconds ?? 0d;
 
         context.Response.Headers.CacheControl = "no-store";
         return context.Response.WriteAsJsonAsync(new
@@ -20,7 +20,7 @@ public static class HealthCheckResponseWriter
             service = Environment.GetEnvironmentVariable("OTEL_SERVICE_NAME") ?? "wallet",
             timestamp = DateTimeOffset.UtcNow,
             totalDurationMs = Math.Round(report.TotalDuration.TotalMilliseconds, 2),
-            uptimeSeconds = uptimeSeconds is null ? (double?)null : Math.Round(uptimeSeconds.Value, 2),
+            uptimeSeconds = Math.Round(uptimeSeconds, 2),
             checks = report.Entries.Select(entry => new
             {
                 name = entry.Key,
