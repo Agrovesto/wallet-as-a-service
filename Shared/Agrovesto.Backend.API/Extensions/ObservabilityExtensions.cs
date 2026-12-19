@@ -11,6 +11,9 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Serilog;
 using Serilog.Events;
+using Serilog.Core;
+using Serilog.Sinks.OpenTelemetry;
+using Serilog.Formatting.Json;
 
 namespace Agrovesto.Backend.API.Extensions;
 
@@ -18,15 +21,17 @@ public static class ObservabilityExtensions
 {
     public static WebApplicationBuilder AddNomaosSerilog(this WebApplicationBuilder builder, string serviceName)
     {
+        serviceName = builder.Configuration["OTEL_SERVICE_NAME"] ?? serviceName;
         var minimumLevel = builder.Configuration["Serilog:MinimumLevel"] ?? "Information";
         var loggerConfiguration = new LoggerConfiguration()
             .MinimumLevel.Is(ParseLogLevel(minimumLevel))
             .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
             .Enrich.FromLogContext()
-            .Enrich.WithProperty("ServiceName", serviceName)
-            .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
-            .WriteTo.Console(outputTemplate:
-                "[{Timestamp:HH:mm:ss} {Level:u3}] [{ServiceName}] [{TraceId}] [{SpanId}] {Message:lj}{NewLine}{Exception}");
+            .Enrich.With(new ActivityTraceEnricher())
+            .Enrich.WithProperty("service_name", serviceName)
+            .Enrich.WithProperty("service_namespace", "agrovesto")
+            .Enrich.WithProperty("deployment_environment", builder.Environment.EnvironmentName)
+            .WriteTo.Console(new JsonFormatter(renderMessage: true));
 
         var filePath = builder.Configuration["Serilog:FilePath"];
         if (string.IsNullOrWhiteSpace(filePath))
@@ -66,6 +71,38 @@ public static class ObservabilityExtensions
             restrictedToMinimumLevel: LogEventLevel.Information);
         }
 
+        if (string.Equals(builder.Configuration["OTEL_LOGS_EXPORTER"], "otlp", StringComparison.OrdinalIgnoreCase))
+        {
+            var endpoint = builder.Configuration["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"]
+                ?? builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
+            if (string.IsNullOrWhiteSpace(endpoint))
+                throw new InvalidOperationException("OTEL_LOGS_EXPORTER=otlp requires an OTLP endpoint.");
+
+            var protocol = builder.Configuration["OTEL_EXPORTER_OTLP_PROTOCOL"] ?? "grpc";
+            var otlpProtocol = protocol.Equals("http/protobuf", StringComparison.OrdinalIgnoreCase)
+                ? OtlpProtocol.HttpProtobuf
+                : protocol.Equals("grpc", StringComparison.OrdinalIgnoreCase)
+                    ? OtlpProtocol.Grpc
+                    : throw new InvalidOperationException("Unsupported OTEL_EXPORTER_OTLP_PROTOCOL.");
+
+            if (otlpProtocol == OtlpProtocol.HttpProtobuf &&
+                !endpoint.TrimEnd('/').EndsWith("/v1/logs", StringComparison.OrdinalIgnoreCase))
+                endpoint = $"{endpoint.TrimEnd('/')}/v1/logs";
+
+            loggerConfiguration.WriteTo.OpenTelemetry(options =>
+            {
+                options.Endpoint = endpoint;
+                options.Protocol = otlpProtocol;
+                options.OnBeginSuppressInstrumentation = OpenTelemetry.SuppressInstrumentationScope.Begin;
+                options.ResourceAttributes = new Dictionary<string, object>
+                {
+                    ["service.name"] = serviceName,
+                    ["service.namespace"] = "agrovesto",
+                    ["deployment.environment.name"] = builder.Environment.EnvironmentName
+                };
+            });
+        }
+
         Log.Logger = loggerConfiguration.CreateLogger();
         builder.Host.UseSerilog();
         builder.Services.AddSingleton<Serilog.ILogger>(Log.Logger);
@@ -77,10 +114,11 @@ public static class ObservabilityExtensions
         this WebApplicationBuilder builder,
         string serviceName)
     {
+        serviceName = builder.Configuration["OTEL_SERVICE_NAME"] ?? serviceName;
         var options = builder.Configuration.GetSection(OpenTelemetryOptions.SectionName)
             .Get<OpenTelemetryOptions>() ?? new OpenTelemetryOptions();
 
-        if (!options.Enabled)
+        if (!options.Enabled || builder.Configuration.GetValue<bool>("OTEL_SDK_DISABLED"))
             return builder;
 
         var serviceVersion = builder.Configuration["ServiceVersion"];
@@ -89,6 +127,7 @@ public static class ObservabilityExtensions
 
         void ConfigureResource(ResourceBuilder resource)
         {
+            resource.AddEnvironmentVariableDetector();
             resource.AddService(
                 serviceName,
                 serviceVersion: serviceVersion,
@@ -98,7 +137,8 @@ public static class ObservabilityExtensions
             if (string.IsNullOrWhiteSpace(deploymentEnvironment))
                 deploymentEnvironment = builder.Environment.EnvironmentName;
             resource.AddAttributes([
-                new KeyValuePair<string, object>("deployment.environment.name", deploymentEnvironment)
+                new KeyValuePair<string, object>("deployment.environment.name", deploymentEnvironment),
+                new KeyValuePair<string, object>("service.namespace", "agrovesto")
             ]);
         }
 
@@ -112,18 +152,26 @@ public static class ObservabilityExtensions
                 .ConfigureResource(ConfigureResource)
                 .AddAspNetCoreInstrumentation(instrumentation =>
                 {
-                    instrumentation.RecordException = true;
+                    instrumentation.RecordException = false;
                 })
                 .AddHttpClientInstrumentation()
+                .AddSqlClientInstrumentation(options =>
+                {
+                    options.RecordException = false;
+                })
                 .AddSource(NomaosDiagnostics.ActivitySourceName)
-                .ConfigureTracingExporter(options))
+                .ConfigureTracingExporter(
+                    options,
+                    !string.Equals(builder.Configuration["OTEL_TRACES_EXPORTER"], "none", StringComparison.OrdinalIgnoreCase)))
             .WithMetrics(metrics => metrics
                 .ConfigureResource(ConfigureResource)
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
                 .AddRuntimeInstrumentation()
                 .AddMeter(NomaosDiagnostics.MeterName)
-                .ConfigureMetricsExporter(options));
+                .ConfigureMetricsExporter(
+                    options,
+                    !string.Equals(builder.Configuration["OTEL_METRICS_EXPORTER"], "none", StringComparison.OrdinalIgnoreCase)));
 
         return builder;
     }
@@ -132,6 +180,9 @@ public static class ObservabilityExtensions
     {
         app.UseSerilogRequestLogging(options =>
         {
+            // Avoid recording raw request paths, query data, client IPs or user agents.
+            // ASP.NET Core spans still carry the route template and status safely.
+            options.MessageTemplate = "HTTP {RequestMethod} responded {StatusCode} in {Elapsed:0.0000} ms";
             options.GetLevel = (httpContext, elapsed, exception) =>
             {
                 if (httpContext.Request.Path.StartsWithSegments("/health"))
@@ -148,10 +199,8 @@ public static class ObservabilityExtensions
             options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
             {
                 var activity = Activity.Current;
-                diagnosticContext.Set("TraceId", activity?.TraceId.ToString());
-                diagnosticContext.Set("SpanId", activity?.SpanId.ToString());
-                diagnosticContext.Set("ClientIP", httpContext.Connection.RemoteIpAddress?.ToString());
-                diagnosticContext.Set("UserAgent", httpContext.Request.Headers.UserAgent.ToString());
+                diagnosticContext.Set("trace_id", activity?.TraceId.ToString());
+                diagnosticContext.Set("span_id", activity?.SpanId.ToString());
             };
         });
 
@@ -160,9 +209,10 @@ public static class ObservabilityExtensions
 
     private static TracerProviderBuilder ConfigureTracingExporter(
         this TracerProviderBuilder builder,
-        OpenTelemetryOptions options)
+        OpenTelemetryOptions options,
+        bool exporterEnabled)
     {
-        if (!string.IsNullOrWhiteSpace(options.Endpoint))
+        if (exporterEnabled && !string.IsNullOrWhiteSpace(options.Endpoint))
         {
             builder.AddOtlpExporter(exporter =>
             {
@@ -179,9 +229,10 @@ public static class ObservabilityExtensions
 
     private static MeterProviderBuilder ConfigureMetricsExporter(
         this MeterProviderBuilder builder,
-        OpenTelemetryOptions options)
+        OpenTelemetryOptions options,
+        bool exporterEnabled)
     {
-        if (!string.IsNullOrWhiteSpace(options.Endpoint))
+        if (exporterEnabled && !string.IsNullOrWhiteSpace(options.Endpoint))
         {
             builder.AddOtlpExporter(exporter =>
             {
@@ -200,4 +251,18 @@ public static class ObservabilityExtensions
         Enum.TryParse<LogEventLevel>(value, ignoreCase: true, out var level)
             ? level
             : LogEventLevel.Information;
+}
+
+
+internal sealed class ActivityTraceEnricher : ILogEventEnricher
+{
+    public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory)
+    {
+        var activity = Activity.Current;
+        if (activity is null || activity.IdFormat != ActivityIdFormat.W3C)
+            return;
+
+        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("trace_id", activity.TraceId.ToHexString()));
+        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("span_id", activity.SpanId.ToHexString()));
+    }
 }
