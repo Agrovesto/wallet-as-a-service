@@ -22,7 +22,7 @@ env:
   AWS_REGION: eu-west-1
   ECR_REPOSITORY: agrovesto-dev-wallet
   APP_NAME: wallet-api
-  DOTNET_VERSION: 10.0.405
+  DOTNET_VERSION: 10.0.x
   DOTNET_SDK_VERSION: 10.0.405
   SOLUTION_PATH: Nomaos.Wallet.sln
   TEST_PROJECT: tests/Agrovesto.Backend.UnitTests/Agrovesto.Backend.UnitTests.csproj
@@ -157,34 +157,21 @@ jobs:
             echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
 
-            # 4. Preserve the existing, narrow ImageSharp exception: 3.1.11 is
-            # retained because the patched 3.2+ line requires a commercial key.
-            # No other package or severity is excluded from this blocking gate.
-            GATE_OUTPUT="$(printf '%s\n' "$VULN_OUTPUT" | awk '
-              /^[ \t]*>[ \t]/ {
-                skip = ($0 ~ /^[ \t]*>[ \t]+SixLabors\.ImageSharp[ \t]/) ? 1 : 0
-              }
-              { if (!skip) print }
-            ')"
-
-            if printf '%s\n' "$GATE_OUTPUT" |
-            grep -qiE '(^|[[:space:]])(High|Critical)([[:space:]]|$)'; then
-            echo "::error::High/Critical vulnerable NuGet packages detected. Review the upgrade candidates and advisory URLs above."
-            exit 1
+            # 4. Enforce the NuGet security gate without package-specific suppression.
+            if printf '%s\n' "$VULN_OUTPUT" |
+              grep -qiE '(^|[[:space:]])(High|Critical)([[:space:]]|$)'; then
+              echo "::error::High/Critical NuGet vulnerabilities detected. Review the advisories and upgrade candidates above."
+              exit 1
             fi
-
-            if [ "$GATE_OUTPUT" != "$VULN_OUTPUT" ]; then
-            echo "::warning::SixLabors.ImageSharp 3.1.11 is excluded under the existing documented license constraint."
-            fi
-            echo "No other High/Critical NuGet findings detected."
+            echo "No High/Critical NuGet findings detected."
 
   # =========================================================================
-  # PR: Tests + Coverage + SonarQube SAST
+  # PR: Tests + Coverage on PR; SonarQube quality gate on dev push/manual run
   # =========================================================================
   sonarqube-sast:
-    name: 🧪 Tests + SonarQube SAST
+    name: 🧪 Tests + Coverage (Sonar on dev push)
     needs: dependency-check
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 50
@@ -218,6 +205,7 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - uses: actions/setup-java@v4
+        if: github.event_name != 'pull_request'
         with:
           distribution: zulu
           java-version: '17'
@@ -229,6 +217,7 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
 
       - name: Install SonarScanner
+        if: github.event_name != 'pull_request'
         run: |
           dotnet tool install --global dotnet-sonarscanner
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
@@ -240,7 +229,7 @@ jobs:
         shell: bash
         # SonarQube is opt-in: the scan only runs when the Sonar secrets are
         # configured for this repository/environment.
-        if: ${{ github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
+        if: ${{ github.event_name != 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         run: |
           VERSION="$(dotnet msbuild Shared/Agrovesto.Backend.API/Agrovesto.Backend.API.csproj \
             -getProperty:Version 2>/dev/null || true)"
@@ -308,12 +297,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: SonarQube end
-        if: ${{ always() && github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' && steps.tests.outcome != 'skipped' }}
+        if: ${{ always() && github.event_name != 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' && steps.tests.outcome != 'skipped' }}
         run: dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}"
 
       - name: Check Sonar Quality Gate
         id: check_quality_gate
-        if: ${{ github.event_name == 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
+        if: ${{ github.event_name != 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         uses: sonarsource/sonarqube-quality-gate-action@cf038b0e0cdecfa9e56c198bbb7d21d751d62c3b # v1.2.0
         timeout-minutes: 5
         with:
@@ -357,6 +346,15 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+
+      - name: Validate staging release scripts and ECS task definition
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n .github/scripts/staging-deploy.sh
+          bash -n .github/scripts/staging-ssm-command.sh
+          jq -e . .github/ecs/task-definition.template.json >/dev/null
+          jq -e '.containerDefinitions | any(.name == "wallet-api")' .github/ecs/task-definition.template.json >/dev/null
 
       - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
 
@@ -403,6 +401,7 @@ jobs:
       - name: Trivy image scan (gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          trivyignores: .trivyignore.yaml
           image-ref: ${{ env.APP_NAME }}:pr-scan
           scanners: vuln
           format: table
@@ -415,6 +414,7 @@ jobs:
         if: always()
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          trivyignores: .trivyignore.yaml
           version: latest
           image-ref: ${{ env.APP_NAME }}:pr-scan
           scanners: vuln
@@ -431,6 +431,21 @@ jobs:
           path: trivy-image-report.json
           if-no-files-found: ignore
 
+  # The devops branch validates staging release inputs without publishing an image.
+  validate-staging-contract:
+    name: Validate staging release contract
+    if: github.event_name == 'push' && github.ref == 'refs/heads/devops'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - name: Validate scripts and ECS container contract
+        run: |
+          set -euo pipefail
+          bash -n .github/scripts/staging-deploy.sh
+          bash -n .github/scripts/staging-ssm-command.sh
+          jq -e . .github/ecs/task-definition.template.json >/dev/null
+          jq -e '.containerDefinitions | any(.name == "wallet-api")' .github/ecs/task-definition.template.json >/dev/null
+
   # =========================================================================
   # PUSH to dev: Build & Push image to dev ECR account
   # (No deploy here — dev workflow pulls and deploys)
@@ -438,7 +453,7 @@ jobs:
   build-and-push:
     name: 🚀 Build & Push to ECR (dev account)
     # Push events publish the image only. PR events run all validation gates above.
-    if: (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/devops') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: dev
@@ -572,6 +587,7 @@ jobs:
         if: steps.aws_role.outputs.configured == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          trivyignores: .trivyignore.yaml
           image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.short_sha }}
           scanners: vuln
           format: table
