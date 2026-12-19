@@ -1,6 +1,7 @@
 using Agrovesto.Backend.API.Controllers;
 using Agrovesto.Backend.API.Extensions;
 using Agrovesto.Backend.API.Observability;
+using Agrovesto.Backend.API.HealthChecks;
 using Agrovesto.Backend.Infrastructure;
 using Agrovesto.Backend.Infrastructure.DB;
 using Agrovesto.Backend.Infrastructure.Entities.Common;
@@ -119,7 +120,11 @@ public static class NomaosMicroserviceHost
         builder.Services.AddNomaosAws(builder.Configuration);
         builder.Services.AddHostedService<SnsOutboxDispatcher>();
         builder.Services.AddHttpClient();
+        builder.Services.AddHttpClient("health", client => client.Timeout = TimeSpan.FromSeconds(5));
         builder.Services.AddNomaosHealthChecks();
+        builder.Services.AddHealthChecks()
+            .AddCheck<VaultEndpointHealthCheck>("vault", failureStatus: Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus.Unhealthy,
+                tags: ["critical", "vault"], timeout: TimeSpan.FromSeconds(5));
 
         builder.Services.AddControllers()
             .AddApplicationPart(typeof(BaseController).Assembly)

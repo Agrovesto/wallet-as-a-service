@@ -11,6 +11,7 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Serilog;
 using Serilog.Events;
+using Serilog.Formatting.Json;
 
 namespace Agrovesto.Backend.API.Extensions;
 
@@ -25,8 +26,7 @@ public static class ObservabilityExtensions
             .Enrich.FromLogContext()
             .Enrich.WithProperty("ServiceName", serviceName)
             .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
-            .WriteTo.Console(outputTemplate:
-                "[{Timestamp:HH:mm:ss} {Level:u3}] [{ServiceName}] [{TraceId}] [{SpanId}] {Message:lj}{NewLine}{Exception}");
+            .WriteTo.Console(new JsonFormatter(renderMessage: true));
 
         var filePath = builder.Configuration["Serilog:FilePath"];
         if (string.IsNullOrWhiteSpace(filePath))
@@ -98,7 +98,8 @@ public static class ObservabilityExtensions
             if (string.IsNullOrWhiteSpace(deploymentEnvironment))
                 deploymentEnvironment = builder.Environment.EnvironmentName;
             resource.AddAttributes([
-                new KeyValuePair<string, object>("deployment.environment.name", deploymentEnvironment)
+                new KeyValuePair<string, object>("deployment.environment.name", deploymentEnvironment),
+                new KeyValuePair<string, object>("service.namespace", "agrovesto")
             ]);
         }
 
@@ -115,6 +116,7 @@ public static class ObservabilityExtensions
                     instrumentation.RecordException = true;
                 })
                 .AddHttpClientInstrumentation()
+                .AddSqlClientInstrumentation()
                 .AddSource(NomaosDiagnostics.ActivitySourceName)
                 .ConfigureTracingExporter(options))
             .WithMetrics(metrics => metrics
@@ -162,13 +164,11 @@ public static class ObservabilityExtensions
         this TracerProviderBuilder builder,
         OpenTelemetryOptions options)
     {
-        if (!string.IsNullOrWhiteSpace(options.Endpoint))
+        var endpoint = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT");
+        if (string.IsNullOrWhiteSpace(endpoint)) endpoint = options.Endpoint;
+        if (!string.IsNullOrWhiteSpace(endpoint))
         {
-            builder.AddOtlpExporter(exporter =>
-            {
-                exporter.Endpoint = new Uri(options.Endpoint);
-                exporter.Protocol = OtlpExportProtocol.Grpc;
-            });
+            builder.AddOtlpExporter(exporter => ConfigureOtlpExporter(exporter, endpoint));
         }
 
         if (options.ConsoleExporter)
@@ -181,19 +181,30 @@ public static class ObservabilityExtensions
         this MeterProviderBuilder builder,
         OpenTelemetryOptions options)
     {
-        if (!string.IsNullOrWhiteSpace(options.Endpoint))
+        var endpoint = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT");
+        if (string.IsNullOrWhiteSpace(endpoint)) endpoint = options.Endpoint;
+        if (!string.IsNullOrWhiteSpace(endpoint))
         {
-            builder.AddOtlpExporter(exporter =>
-            {
-                exporter.Endpoint = new Uri(options.Endpoint);
-                exporter.Protocol = OtlpExportProtocol.Grpc;
-            });
+            builder.AddOtlpExporter(exporter => ConfigureOtlpExporter(exporter, endpoint));
         }
 
         if (options.ConsoleExporter)
             builder.AddConsoleExporter();
 
         return builder;
+    }
+
+    private static void ConfigureOtlpExporter(OtlpExporterOptions exporter, string endpoint)
+    {
+        exporter.Endpoint = new Uri(endpoint);
+        var protocol = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_PROTOCOL");
+        exporter.Protocol = string.Equals(protocol, "grpc", StringComparison.OrdinalIgnoreCase)
+            ? OtlpExportProtocol.Grpc
+            : OtlpExportProtocol.HttpProtobuf;
+
+        var headers = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_HEADERS");
+        if (!string.IsNullOrWhiteSpace(headers))
+            exporter.Headers = headers;
     }
 
     private static LogEventLevel ParseLogLevel(string value) =>
