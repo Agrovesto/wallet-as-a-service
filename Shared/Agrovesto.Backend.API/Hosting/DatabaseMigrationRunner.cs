@@ -36,30 +36,54 @@ public static class DatabaseMigrationRunner
 
         await using var app = NomaosMicroserviceHost.Build(args, serviceName, Array.Empty<string>());
         await using var scope = app.Services.CreateAsyncScope();
-        var database = scope.ServiceProvider.GetRequiredService<DataContext>();
+        var database = scope.ServiceProvider.GetRequiredService<DataContext>().Database;
 
-        var pending = (await database.Database.GetPendingMigrationsAsync()).ToArray();
+        await ApplyMigrationsIfPendingAsync(
+            () => database.GetPendingMigrationsAsync(),
+            () => database.MigrateAsync(),
+            app.Logger,
+            serviceName);
+    }
+
+    /// <summary>
+    /// Applies pending migrations and verifies the database is fully up to date.
+    /// Delegate inputs keep this orchestration independently testable without a live SQL Server.
+    /// </summary>
+    public static async Task ApplyMigrationsIfPendingAsync(
+        Func<Task<IEnumerable<string>>> getPendingMigrationsAsync,
+        Func<Task> migrateAsync,
+        ILogger logger,
+        string serviceName)
+    {
+        ArgumentNullException.ThrowIfNull(getPendingMigrationsAsync);
+        ArgumentNullException.ThrowIfNull(migrateAsync);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
+
+        var pending = (await getPendingMigrationsAsync()).ToArray();
         if (pending.Length == 0)
         {
-            app.Logger.LogInformation("No pending EF Core migrations for {ServiceName}; skipping migration step.", serviceName);
+            logger.LogInformation(
+                "No pending EF Core migrations for {ServiceName}; skipping migration step.",
+                serviceName);
             return;
         }
 
-        app.Logger.LogInformation(
+        logger.LogInformation(
             "Applying {MigrationCount} pending EF Core migrations for {ServiceName}: {Migrations}",
             pending.Length,
             serviceName,
             pending);
 
-        await database.Database.MigrateAsync();
+        await migrateAsync();
 
-        var remaining = (await database.Database.GetPendingMigrationsAsync()).ToArray();
+        var remaining = (await getPendingMigrationsAsync()).ToArray();
         if (remaining.Length > 0)
         {
             throw new InvalidOperationException(
                 $"EF Core migration execution left {remaining.Length} pending migration(s): {string.Join(", ", remaining)}");
         }
 
-        app.Logger.LogInformation("EF Core migrations completed successfully for {ServiceName}.", serviceName);
+        logger.LogInformation("EF Core migrations completed successfully for {ServiceName}.", serviceName);
     }
 }
