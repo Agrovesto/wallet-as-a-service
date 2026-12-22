@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Agrovesto.Backend.Core.Interfaces.Managers;
 using Agrovesto.Backend.Core.Interfaces.Services;
@@ -30,7 +31,7 @@ public class WebhookRouterObservabilityTests
         var context = new DefaultHttpContext();
         context.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("payload"));
 
-        var measurements = new List<(string Outcome, string? Provider)>();
+        var measurements = new ConcurrentQueue<(string Outcome, string? Provider)>();
         using var listener = new MeterListener
         {
             InstrumentPublished = (instrument, meterListener) =>
@@ -46,7 +47,7 @@ public class WebhookRouterObservabilityTests
                 return;
 
             var outcome = tags.ToArray().FirstOrDefault(tag => tag.Key == "outcome").Value?.ToString();
-            measurements.Add((outcome ?? "unknown", provider));
+            measurements.Enqueue((outcome ?? "unknown", provider));
         });
         listener.Start();
         using var activityListener = new ActivityListener
@@ -54,8 +55,8 @@ public class WebhookRouterObservabilityTests
             ShouldListenTo = source => source.Name == NomaosDiagnostics.ActivitySourceName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData
         };
-        var activities = new List<Activity>();
-        activityListener.ActivityStopped = activities.Add;
+        var activities = new ConcurrentQueue<Activity>();
+        activityListener.ActivityStopped = activities.Enqueue;
         ActivitySource.AddActivityListener(activityListener);
 
         await router.RouteAsync("metrics-router-provider", context.Request);

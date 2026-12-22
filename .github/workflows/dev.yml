@@ -41,7 +41,7 @@ jobs:
   # =========================================================================
   secret-and-fs-scan:
     name: 🔒 Secret & Filesystem Scan
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -72,7 +72,7 @@ jobs:
   iac-scan:
     name: 🧱 Checkov IaC Scan
     needs: secret-and-fs-scan
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -95,7 +95,7 @@ jobs:
   dependency-check:
     name: 📦 Dependency Check
     needs: iac-scan
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -205,7 +205,7 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - uses: actions/setup-java@v4
-        if: github.event_name != 'pull_request'
+        if: always()
         with:
           distribution: zulu
           java-version: '17'
@@ -217,7 +217,7 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
 
       - name: Install SonarScanner
-        if: github.event_name != 'pull_request'
+        if: always()
         run: |
           dotnet tool install --global dotnet-sonarscanner
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
@@ -225,25 +225,34 @@ jobs:
       - name: Restore
         run: dotnet restore "${{ env.SOLUTION_PATH }}"
 
+      - name: Validate SonarQube configuration
+        if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: |
+          set -euo pipefail
+          : "${SONAR_HOST_URL:?Set SONAR_HOST_URL in the dev environment}"
+          : "${SONAR_TOKEN:?Set SONAR_TOKEN in the dev environment}"
+          : "${SONAR_PROJECT:?Set SONAR_PROJECT in the dev environment}"
+
       - name: SonarQube begin
+        id: sonar_begin
+        if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         shell: bash
-        # SonarQube is opt-in: the scan only runs when the Sonar secrets are
-        # configured for this repository/environment.
-        if: ${{ github.event_name != 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         run: |
           VERSION="$(dotnet msbuild Shared/Agrovesto.Backend.API/Agrovesto.Backend.API.csproj \
             -getProperty:Version 2>/dev/null || true)"
           VERSION="${VERSION:-0.0.0}"
           echo "Using SonarQube project version: ${VERSION}"
-          dotnet sonarscanner begin \
-            /k:"${SONAR_PROJECT}" \
-            /v:"${VERSION}" \
-            /d:sonar.host.url="${SONAR_HOST_URL}" \
-            /d:sonar.token="${SONAR_TOKEN}" \
-            /d:sonar.cs.opencover.reportsPaths="${GITHUB_WORKSPACE}/coverage/**/coverage.opencover.xml" \
-            /d:sonar.cs.vstest.reportsPaths="${GITHUB_WORKSPACE}/coverage/**/*.trx" \
-            /d:sonar.exclusions="**/bin/**,**/obj/**,**/Migrations/**,**/*.md,**/wwwroot/**" \
-            /d:sonar.coverage.exclusions="**/*Tests/**,**/Program.cs,**/Startup.cs"
+          sonar_args=(
+            "/k:${SONAR_PROJECT}"
+            "/v:${VERSION}"
+            "/d:sonar.host.url=${SONAR_HOST_URL}"
+            "/d:sonar.token=${SONAR_TOKEN}"
+            "/d:sonar.cs.opencover.reportsPaths=${GITHUB_WORKSPACE}/coverage/**/coverage.opencover.xml"
+            "/d:sonar.cs.vstest.reportsPaths=${GITHUB_WORKSPACE}/coverage/**/*.trx"
+            "/d:sonar.exclusions=**/bin/**,**/obj/**,**/Migrations/**,**/*.md,**/wwwroot/**"
+            "/d:sonar.coverage.exclusions=**/*Tests/**,**/Program.cs,**/Startup.cs"
+          )
+          dotnet sonarscanner begin "${sonar_args[@]}"
       - name: Build
         run: dotnet build "${{ env.SOLUTION_PATH }}" -c Release --no-restore
 
@@ -297,12 +306,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: SonarQube end
-        if: ${{ always() && github.event_name != 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' && steps.tests.outcome != 'skipped' }}
+        if: ${{ always() && steps.sonar_begin.outcome == 'success' }}
         run: dotnet sonarscanner end /d:sonar.token="${SONAR_TOKEN}"
 
       - name: Check Sonar Quality Gate
+        if: ${{ always() && steps.sonar_begin.outcome == 'success' }}
         id: check_quality_gate
-        if: ${{ github.event_name != 'pull_request' && env.SONAR_HOST_URL != '' && env.SONAR_TOKEN != '' && env.SONAR_PROJECT != '' }}
         uses: sonarsource/sonarqube-quality-gate-action@cf038b0e0cdecfa9e56c198bbb7d21d751d62c3b # v1.2.0
         timeout-minutes: 5
         with:
@@ -310,6 +319,105 @@ jobs:
         env:
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+      - name: Explain SonarQube quality gate conditions
+        if: ${{ always() && steps.tests.outcome == 'success' && steps.sonar_begin.outcome == 'success' }}
+        env:
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PROJECT: ${{ secrets.SONAR_PROJECT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report=.sonarqube/out/.sonar/report-task.txt
+          if [[ ! -s "$report" ]]; then
+            echo 'Sonar analysis metadata is unavailable.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          task_url=$(sed -n 's/^ceTaskUrl=//p' "$report")
+          server_url="${SONAR_HOST_URL:-$(sed -n 's/^serverUrl=//p' "$report")}"
+          if [[ -z "$task_url" || -z "$server_url" || -z "$SONAR_TOKEN" ]]; then
+            echo 'Sonar task metadata or API credentials are incomplete.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          task_json=$(curl --fail --silent --show-error --user "$SONAR_TOKEN:" "$task_url" 2>/dev/null || true)
+          if [[ -z "$task_json" ]] || ! jq -e 'type == "object"' >/dev/null 2>&1 <<< "$task_json"; then
+            echo 'Sonar CE task response was empty or invalid JSON; supplementary diagnostics were skipped.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          analysis_id=$(jq -r '.task.analysisId // empty' <<< "$task_json")
+          if [[ -z "$analysis_id" ]]; then
+            echo 'Sonar analysis task is not yet available for supplementary diagnostics.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          gate_json=$(curl --fail --silent --show-error --user "$SONAR_TOKEN:" "${server_url%/}/api/qualitygates/project_status?analysisId=$analysis_id" 2>/dev/null || true)
+          if [[ -n "$gate_json" ]] && jq -e 'type == "object"' >/dev/null 2>&1 <<< "$gate_json"; then
+            {
+              echo '## SonarQube quality gate conditions'
+              echo ''
+              echo '| Metric | Status | Actual | Required threshold |'
+              echo '|---|---|---:|---:|'
+              jq -r '.projectStatus.conditions[]? | "| " + .metricKey + " | " + .status + " | " + (.actualValue // "n/a" | tostring) + " | " + (.errorThreshold // "n/a" | tostring) + " |"' <<< "$gate_json"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Sonar quality-gate details could not be retrieved through the supplementary API.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          analysis_pr=$(jq -r '.task.pullRequest // empty' <<< "$task_json")
+          analysis_branch=$(jq -r '.task.branch // empty' <<< "$task_json")
+
+          # Show coverage only on files contributing new lines to the measured period.
+          measure_args=(--data-urlencode "component=$SONAR_PROJECT" --data-urlencode "metricKeys=new_coverage,new_lines_to_cover,new_uncovered_lines" --data-urlencode "qualifiers=FIL" --data-urlencode "ps=500")
+          if [[ -n "$analysis_pr" ]]; then
+            measure_args+=(--data-urlencode "pullRequest=$analysis_pr")
+          elif [[ -n "$analysis_branch" ]]; then
+            measure_args+=(--data-urlencode "branch=$analysis_branch")
+          fi
+          if measures_json=$(curl --fail --silent --show-error --user "$SONAR_TOKEN:" --get "${server_url%/}/api/measures/component_tree" "${measure_args[@]}" 2>/dev/null) &&
+            jq -e 'type == "object"' >/dev/null 2>&1 <<< "$measures_json"; then
+            {
+              echo ''
+              echo '## SonarQube new-code coverage by file'
+              echo '| File | New lines to cover | New uncovered lines | New coverage (%) |'
+              echo '|---|---:|---:|---:|'
+              jq -r '.components[]? | . as $file | (.measures // []) as $measures | ([ $measures[]? | select(.metric == "new_lines_to_cover") | .value ] | first // "0") as $total | ([ $measures[]? | select(.metric == "new_uncovered_lines") | .value ] | first // "0") as $uncovered | ([ $measures[]? | select(.metric == "new_coverage") | .value ] | first // "n/a") as $coverage | select(($total | tonumber) > 0) | "| " + ($file.path // $file.name) + " | " + ($total|tostring) + " | " + ($uncovered|tostring) + " | " + ($coverage|tostring) + " |"' <<< "$measures_json"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'File-level Sonar coverage metrics are not available through the supplementary API.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # Issue details are optional: some tokens can analyse and read gate metrics
+          # but do not have Browse permission for /api/issues/search.
+          issue_args=(--data-urlencode "componentKeys=$SONAR_PROJECT" --data-urlencode "resolved=false" --data-urlencode "inNewCodePeriod=true" --data-urlencode "ps=200")
+          if [[ -n "$analysis_pr" ]]; then
+            issue_args+=(--data-urlencode "pullRequest=$analysis_pr")
+          elif [[ -n "$analysis_branch" ]]; then
+            issue_args+=(--data-urlencode "branch=$analysis_branch")
+          fi
+          if issues_json=$(curl --fail --silent --show-error --user "$SONAR_TOKEN:" --get "${server_url%/}/api/issues/search" "${issue_args[@]}" 2>/dev/null) &&
+            jq -e 'type == "object"' >/dev/null 2>&1 <<< "$issues_json"; then
+            {
+              echo ''
+              echo '## SonarQube issues in the new-code period'
+              jq -r '.issues[]? | "- " + (.type // "ISSUE") + " [" + (.severity // "n/a") + "] " + ((.component // "") | split(":") | last) + ":" + ((.line // 0) | tostring) + " — " + (.message // "No message")' <<< "$issues_json"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'New-code issue details were not available from /api/issues/search (possibly missing Browse permission).' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Explain SonarQube Community Build PR limitation
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          {
+            echo "## SonarQube"
+            echo "SonarQube Community Build does not support branch or pull-request analysis."
+            echo "Build, tests, coverage and security gates ran for this PR. The SonarQube quality gate runs on the dev push after merge and must pass before promotion."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish test results
         if: always() && steps.tests.outcome != 'skipped'
@@ -558,14 +666,15 @@ jobs:
       - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
         if: steps.aws_role.outputs.configured == 'true'
 
-      - name: Build, tag, and push image
+      - name: Build image locally; publish only after the scan gate
         if: steps.aws_role.outputs.configured == 'true'
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
         with:
           context: .
           file: Dockerfile
           platforms: linux/amd64
-          push: true
+          push: false
+          load: true
           tags: |
             ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.short_sha }}
             ${{ steps.meta.outputs.image }}:dev-latest
@@ -590,9 +699,18 @@ jobs:
           trivyignores: .trivyignore.yaml
           image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.short_sha }}
           scanners: vuln
+          ignore-unfixed: true
           format: table
-          exit-code: "0"
+          exit-code: "1"
           severity: "HIGH,CRITICAL"
+
+      - name: Publish scan-gated image to dev ECR
+        if: steps.aws_role.outputs.configured == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker push "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.short_sha }}"
+          docker push "${{ steps.meta.outputs.image }}:dev-latest"
 
       - name: Summary
         if: steps.aws_role.outputs.configured == 'true'
@@ -608,3 +726,27 @@ jobs:
             echo "| Version | \`${{ steps.meta.outputs.version }}\` |"
             echo "| Built at | ${{ steps.meta.outputs.built_at }} |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  notify-slack:
+    name: Optional Slack notification
+    if: always()
+    needs: [secret-and-fs-scan, iac-scan, dependency-check, sonarqube-sast, validate-image, validate-staging-contract, build-and-push]
+    runs-on: ubuntu-latest
+    environment: dev
+    env:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+    steps:
+      - name: Notify the dev channel when configured
+        if: env.SLACK_WEBHOOK_URL != ''
+        env:
+          PIPELINE_NEEDS: ${{ toJSON(needs) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if jq -e 'to_entries | any(.value.result == "failure" or .value.result == "cancelled")' <<< "$PIPELINE_NEEDS" >/dev/null; then
+            state="FAILED"
+          else
+            state="SUCCEEDED"
+          fi
+          payload="$(jq -n --arg text "DEV pipeline ${state}: ${GITHUB_REPOSITORY} (${GITHUB_REF_NAME}) — ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" '{text:$text}')"
+          curl --fail --silent --show-error --max-time 10 -H 'Content-Type: application/json' -d "$payload" "$SLACK_WEBHOOK_URL" || echo "::warning::Slack notification failed; this does not affect the pipeline."

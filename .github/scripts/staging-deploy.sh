@@ -787,6 +787,22 @@ if [[ "$DEPLOY_MODE" == "deploy" ]]; then
 
   docker pull "$DEPLOY_IMAGE"
 
+  # Apply schema migrations from the exact immutable image before creating the candidate.
+  # The one-shot container uses the same Vault-backed environment and the shared data network.
+  # GetPendingMigrationsAsync returns an empty set when the database is already current, so this
+  # step is a no-op when there are no new migrations. A failure aborts before the active slot changes.
+  MIGRATION_CONTAINER="${APP_NAME}-migrations-${COMMIT_SHA:0:12}"
+  log "checking and applying pending EF Core migrations using the release image"
+  docker rm -f "$MIGRATION_CONTAINER" >/dev/null 2>&1 || true
+  docker run --rm \
+    --name "$MIGRATION_CONTAINER" \
+    --network nomaos_data \
+    --env-file "$RUNTIME_ENV_FILE" \
+    --env "ASPNETCORE_ENVIRONMENT=$ASPNETCORE_ENVIRONMENT" \
+    --env "DOTNET_ENVIRONMENT=$ASPNETCORE_ENVIRONMENT" \
+    "$DEPLOY_IMAGE" --migrate-database
+  log "database migration check completed successfully"
+
   # Replace only the inactive slot.
   # The active slot keeps serving throughout candidate startup.
   docker rm -f "$TARGET_CONTAINER" >/dev/null 2>&1 || true
